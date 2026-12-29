@@ -14,7 +14,7 @@ import {
   CheckCircleIcon,
   XCircleIcon,
   ClockIcon,
-} from '@heroicons/react/24/outline';
+} from '@heroicons/react/24/outline'; 
 
 export default function OrdersPage() {
   const { user } = useAuth();
