@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
@@ -30,8 +30,8 @@ export default function CustomersPage() {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
-  // ---- Fetch customers ----
-  const fetchCustomers = async () => {
+  // ---- Fetch customers (async, state updates happen after await) ----
+  const fetchCustomers = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/customers');
       const data = await res.json();
@@ -43,10 +43,33 @@ export default function CustomersPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
+  // ---- Initial load ----
   useEffect(() => {
-    fetchCustomers();
+    let cancelled = false;
+
+    const loadInitialData = async () => {
+      try {
+        const res = await fetch('/api/admin/customers');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to fetch customers');
+        if (!cancelled) setCustomers(data.customers);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+          toast.error(err.message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ---- Check eKYC status ----

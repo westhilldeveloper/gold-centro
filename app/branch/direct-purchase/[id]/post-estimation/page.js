@@ -1,4 +1,3 @@
-// D:\gold-centro\app\branch\direct-purchase\[id]\post-estimation\page.js
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -37,7 +36,7 @@ export default function PostEstimationPage() {
         if (!silent) toast.error('Admin has not configured gold rates');
         return null;
       }
-    } catch (err) {
+    } catch {
       if (!silent) toast.error('Failed to fetch rates');
       return null;
     } finally {
@@ -45,36 +44,47 @@ export default function PostEstimationPage() {
     }
   }, []);
 
+  // Derive pre-estimation amount with fallback
   const calculatedPreEstimate = order?.items?.reduce((sum, item) => {
-  const preG = parseFloat(item.preEstimationGrossWeight) || 0;
-  const rate = parseFloat(item.ratePerGram) || 0;
-  return sum + (preG * rate);
-}, 0);
+    const preG = parseFloat(item.preEstimationGrossWeight) || 0;
+    const rate = parseFloat(item.ratePerGram) || 0;
+    return sum + preG * rate;
+  }, 0);
 
-const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calculatedPreEstimate;
+  const displayEstimate =
+    order?.estimatedTotal > 0 ? order.estimatedTotal : calculatedPreEstimate;
 
   // ─────────────────────────────────────────────
   // 2. Load order details + rate on mount
+  //    (All state updates happen after `await`.)
   // ─────────────────────────────────────────────
   useEffect(() => {
     if (!id) return;
-    setLoading(true);
+    let cancelled = false;
 
-    Promise.all([
-      fetch(`/api/branch/direct-purchase/${id}`).then((r) => r.json()),
-      fetch('/api/rates/current').then((r) => r.json()).catch(() => ({})),
-    ])
-      .then(([orderRes, rateRes]) => {
-        if (!orderRes.success) throw new Error(orderRes.error || 'Order not found');
+    const loadOrder = async () => {
+      try {
+        const [orderRes, rateRes] = await Promise.all([
+          fetch(`/api/branch/direct-purchase/${id}`).then((r) => r.json()),
+          fetch('/api/rates/current')
+            .then((r) => r.json())
+            .catch(() => ({})),
+        ]);
+
+        if (!orderRes.success) {
+          throw new Error(orderRes.error || 'Order not found');
+        }
+        if (cancelled) return;
+
         setOrder(orderRes.order);
 
         // Initialize items with existing post-est data (or blanks)
         const initItems = orderRes.order.items.map((it) => {
           const preG = parseFloat(it.preEstimationGrossWeight) || 0;
           const g = parseFloat(it.grossWeight) || 0;
-          
-          // Auto-calculate dust for existing data
-          const calculatedDust = it.grossWeight ? Math.max(0, preG - g).toFixed(2) : '';
+          const calculatedDust = it.grossWeight
+            ? Math.max(0, preG - g).toFixed(2)
+            : '';
 
           return {
             id: it.id,
@@ -82,7 +92,6 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
             purity: it.purity,
             count: it.count,
             preEstimationGrossWeight: it.preEstimationGrossWeight,
-            // Post-estimation fields
             grossWeight: it.grossWeight || '',
             stoneWeight: it.stoneWeight || '',
             dustWeight: it.dustWeight || calculatedDust,
@@ -92,58 +101,48 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
           };
         });
 
-        if (rateRes.success && rateRes.rate?.rates) {
-          setGoldRate(rateRes.rate);
-          const withRates = initItems.map((it) => {
-            if (!it.ratePerGram) {
-              const r = rateRes.rate.rates[it.purity] || 0;
-              const net = parseFloat(it.netWeight) || 0;
-              return {
-                ...it,
-                ratePerGram: r,
-                itemPrice: (net * r).toFixed(2),
-              };
-            }
-            return it;
-          });
-          setItems(withRates);
-        } else {
-          setItems(initItems);
-        }
+        // Fill in rates for items that don't have one yet, using the rate
+        // we just fetched. This is done here (after await) rather than in a
+        // separate effect so we don't trigger setState from a derived value.
+        const rates = rateRes.success ? rateRes.rate?.rates : null;
+        if (rates) setGoldRate(rateRes.rate);
+
+        const withRates = rates
+          ? initItems.map((it) => {
+              if (!it.ratePerGram) {
+                const r = rates[it.purity] || 0;
+                const net = parseFloat(it.netWeight) || 0;
+                return {
+                  ...it,
+                  ratePerGram: r,
+                  itemPrice: net > 0 ? (net * r).toFixed(2) : '',
+                };
+              }
+              return it;
+            })
+          : initItems;
+
+        if (!cancelled) setItems(withRates);
 
         if (orderRes.order.finalPrice > 0) {
           setFinalPrice(String(orderRes.order.finalPrice));
         }
-      })
-      .catch((err) => {
-        toast.error(err.message);
-      })
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!cancelled) toast.error(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   // ─────────────────────────────────────────────
-  // 3. When rates load/change, update items missing a rate
-  // ─────────────────────────────────────────────
-  useEffect(() => {
-    if (!goldRate?.rates) return;
-    setItems((prev) =>
-      prev.map((item) => {
-        if (!item.ratePerGram) {
-          const r = goldRate.rates[item.purity] || 0;
-          const net = parseFloat(item.netWeight) || 0;
-          return {
-            ...item,
-            ratePerGram: r,
-            itemPrice: net > 0 ? (net * r).toFixed(2) : '',
-          };
-        }
-        return item;
-      })
-    );
-  }, [goldRate]);
-
-  // ─────────────────────────────────────────────
-  // 4. Update item — ✅ NEW AUTO-CALCULATION LOGIC
+  // 3. Update item — auto-calculate dust, net, price
   // ─────────────────────────────────────────────
   const updateItem = (index, field, value) => {
     setItems((prev) => {
@@ -167,7 +166,6 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
         const r = parseFloat(item.ratePerGram) || 0;
 
         // 1. Auto-calculate Dust (Wastage)
-        // Only calculate if a gross weight has been entered
         if (item.grossWeight !== '') {
           const dust = Math.max(0, preG - g);
           item.dustWeight = dust.toFixed(2);
@@ -175,12 +173,11 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
           item.dustWeight = '';
         }
 
-        // 2. Calculate Net Weight 
-        // (Current Gross minus Stone. Dust is already lost from the Gross).
+        // 2. Net Weight (Gross minus Stone; dust is already lost)
         const net = Math.max(0, g - s);
         item.netWeight = net.toFixed(2);
-        
-        // 3. Calculate Final Amount
+
+        // 3. Final Amount
         item.itemPrice = (net * r).toFixed(2);
       }
 
@@ -190,7 +187,9 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
   };
 
   const calculateTotal = () =>
-    items.reduce((sum, item) => sum + (parseFloat(item.itemPrice) || 0), 0).toFixed(2);
+    items
+      .reduce((sum, item) => sum + (parseFloat(item.itemPrice) || 0), 0)
+      .toFixed(2);
 
   const handleSubmit = async () => {
     if (items.some((i) => !i.netWeight || parseFloat(i.netWeight) <= 0)) {
@@ -204,15 +203,20 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
 
     setSubmitting(true);
     try {
-      const res = await fetch(`/api/branch/direct-purchase/${id}/post-estimation`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items, finalPrice: finalAmt }),
-      });
+      const res = await fetch(
+        `/api/branch/direct-purchase/${id}/post-estimation`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items, finalPrice: finalAmt }),
+        }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      toast.success('Post-estimation saved. Proceeding to Final Agreement...');
+      toast.success(
+        'Post-estimation saved. Proceeding to Final Agreement...'
+      );
       router.push(`/branch/direct-purchase/${id}/agreement`);
     } catch (err) {
       toast.error(err.message);
@@ -222,7 +226,7 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
   };
 
   // ─────────────────────────────────────────────
-  // 5. Render
+  // 4. Render
   // ─────────────────────────────────────────────
   if (loading) {
     return (
@@ -271,26 +275,33 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
               className="ml-1 text-gray-400 hover:text-yellow-600 disabled:opacity-50"
               title="Refresh rates"
             >
-              <ArrowPathIcon className={`w-4 h-4 ${fetchingRates ? 'animate-spin' : ''}`} />
+              <ArrowPathIcon
+                className={`w-4 h-4 ${fetchingRates ? 'animate-spin' : ''}`}
+              />
             </button>
           </div>
         )}
       </div>
 
-      {/* ✅ NEW: Permanent Original Estimate Banner */}
+      {/* Permanent Original Estimate Banner */}
       <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
-  <div className="flex items-center gap-3">
-    <InformationCircleIcon className="w-8 h-8 text-blue-500 flex-shrink-0" />
-    <div>
-      <p className="text-sm font-bold text-blue-900">Original Pre-Estimation Amount</p>
-      <p className="text-xs text-blue-700">This is the value quoted to the customer before melting.</p>
-    </div>
-  </div>
-  <div className="text-right sm:text-right w-full sm:w-auto">
-    {/* ✅ Uses the fallback calculation */}
-    <p className="text-2xl font-black text-blue-800">₹ {displayEstimate.toFixed(2)}</p>
-  </div>
-</div>
+        <div className="flex items-center gap-3">
+          <InformationCircleIcon className="w-8 h-8 text-blue-500 flex-shrink-0" />
+          <div>
+            <p className="text-sm font-bold text-blue-900">
+              Original Pre-Estimation Amount
+            </p>
+            <p className="text-xs text-blue-700">
+              This is the value quoted to the customer before melting.
+            </p>
+          </div>
+        </div>
+        <div className="text-right sm:text-right w-full sm:w-auto">
+          <p className="text-2xl font-black text-blue-800">
+            ₹ {displayEstimate.toFixed(2)}
+          </p>
+        </div>
+      </div>
 
       {/* Items */}
       {items.map((item, idx) => (
@@ -351,7 +362,9 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
                 type="number"
                 step="0.01"
                 value={item.ratePerGram}
-                onChange={(e) => updateItem(idx, 'ratePerGram', e.target.value)}
+                onChange={(e) =>
+                  updateItem(idx, 'ratePerGram', e.target.value)
+                }
                 className="border-2 border-gray-200 rounded-lg px-3 py-2 text-sm w-full focus:border-yellow-500 outline-none font-medium bg-yellow-50"
               />
             </div>
@@ -364,33 +377,43 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
-                <label className="text-[10px] text-gray-500 block mb-1">Current Gross (g)</label>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Current Gross (g)
+                </label>
                 <input
                   type="number"
                   step="0.01"
                   placeholder="0"
                   value={item.grossWeight}
-                  onChange={(e) => updateItem(idx, 'grossWeight', e.target.value)}
+                  onChange={(e) =>
+                    updateItem(idx, 'grossWeight', e.target.value)
+                  }
                   className="border rounded-lg px-2 py-2 text-sm w-full focus:border-green-500 outline-none"
                 />
               </div>
               <div>
-                <label className="text-[10px] text-gray-500 block mb-1">Stone (g)</label>
+                <label className="text-[10px] text-gray-500 block mb-1">
+                  Stone (g)
+                </label>
                 <input
                   type="number"
                   step="0.01"
                   placeholder="0"
                   value={item.stoneWeight}
-                  onChange={(e) => updateItem(idx, 'stoneWeight', e.target.value)}
+                  onChange={(e) =>
+                    updateItem(idx, 'stoneWeight', e.target.value)
+                  }
                   className="border rounded-lg px-2 py-2 text-sm w-full focus:border-green-500 outline-none"
                 />
               </div>
-              
-              {/* ✅ NEW: Read-Only Dust Field */}
+
+              {/* Read-only Dust Field */}
               <div>
                 <label className="text-[10px] text-gray-500 block mb-1 flex items-center gap-1">
-                  Dust / Wastage 
-                  <span className="text-[9px] bg-gray-200 text-gray-600 px-1 rounded">Auto</span>
+                  Dust / Wastage
+                  <span className="text-[9px] bg-gray-200 text-gray-600 px-1 rounded">
+                    Auto
+                  </span>
                 </label>
                 <div className="border border-gray-300 bg-gray-100 rounded-lg px-2 py-2 text-sm font-bold text-gray-600 text-center">
                   {item.dustWeight || '0.00'}
@@ -416,11 +439,15 @@ const displayEstimate = order?.estimatedTotal > 0 ? order.estimatedTotal : calcu
           <p className="text-xs text-gray-400 uppercase tracking-wider">
             Calculated Final Total
           </p>
-          <p className="text-3xl font-bold text-yellow-400 mt-1">₹ {calculateTotal()}</p>
+          <p className="text-3xl font-bold text-yellow-400 mt-1">
+            ₹ {calculateTotal()}
+          </p>
         </div>
         <div className="text-xs text-gray-400 text-right">
           <p>Based on current live rates</p>
-          <p>for {items.length} item{items.length > 1 ? 's' : ''}</p>
+          <p>
+            for {items.length} item{items.length > 1 ? 's' : ''}
+          </p>
         </div>
       </div>
 

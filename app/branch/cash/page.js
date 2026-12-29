@@ -1,7 +1,6 @@
-// app/branch/cash/page.js
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -17,7 +16,7 @@ import { getSocket } from '../../../lib/socket';
 
 export default function BranchCash() {
   const { user } = useAuth();
-  
+
   // Ledger state
   const [txns, setTxns] = useState([]);
   const [balance, setBalance] = useState(0);
@@ -38,7 +37,9 @@ export default function BranchCash() {
   const [branches, setBranches] = useState([]);
   const [targetBranchId, setTargetBranchId] = useState('');
 
-  const load = async () => {
+  // Reusable loader — used after submit and by socket refreshes.
+  // Not called directly from the initial-load effect.
+  const load = useCallback(async () => {
     if (!user?.branchId) return;
     try {
       const res = await fetch(`/api/branch/cash?branchId=${user.branchId}`);
@@ -52,47 +53,76 @@ export default function BranchCash() {
     } finally {
       setLoading(false);
     }
-  };
-
-  // Initial load
-  useEffect(() => {
-    load();
   }, [user]);
 
-  // Real-time socket updates
+  // Keep a ref to the latest `load` for socket listeners
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  // ---- Initial load + branches ----
+  useEffect(() => {
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadInitial = async () => {
+      // Ledger
+      try {
+        const res = await fetch(`/api/branch/cash?branchId=${user.branchId}`);
+        const data = await res.json();
+        if (!cancelled && data.success) {
+          setTxns(data.transactions || []);
+          setBalance(data.balance || 0);
+          setCredits(data.credits || 0);
+          setDebits(data.debits || 0);
+        }
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+
+      // Branches for transfers
+      try {
+        const r = await fetch('/api/admin/branches');
+        const d = await r.json();
+        if (!cancelled && d.success) {
+          setBranches((d.branches || []).filter((b) => b.id !== user.branchId));
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
+    loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // ---- Real-time socket updates ----
   useEffect(() => {
     if (!user?.branchId) return;
     const socket = getSocket();
     socket.emit('join-room', `branch_${user.branchId}`);
-    
-    const refresh = () => load();
+
+    const refresh = () => loadRef.current();
     socket.on('cash-updated', refresh);
     socket.on('fund-request-updated', refresh);
-    
+
     return () => {
       socket.off('cash-updated', refresh);
       socket.off('fund-request-updated', refresh);
     };
   }, [user]);
 
-  // Fetch list of branches for transfers
-  useEffect(() => {
-    if (!user?.branchId) return;
-    fetch('/api/admin/branches')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
-          setBranches((d.branches || []).filter((b) => b.id !== user.branchId));
-        }
-      })
-      .catch(() => {});
-  }, [user?.branchId]);
-
   // Computations for the form
   const amountNum = parseFloat(form.amount) || 0;
   const willOverdraw = amountNum > 0 && amountNum > balance;
   const remainingAfter = Math.max(0, balance - amountNum);
-  
+
   const isTransfer = form.purpose.toLowerCase().includes('transfer');
   const missingTarget = isTransfer && !targetBranchId;
 
@@ -106,7 +136,7 @@ export default function BranchCash() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+
     if (!form.amount || !form.purpose) {
       toast.error('Fill all required fields');
       return;
@@ -141,7 +171,7 @@ export default function BranchCash() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      
+
       toast.success(isTransfer ? '✅ Transfer recorded' : '✅ Debit recorded');
       setForm({ amount: '', purpose: '', description: '' });
       setTargetBranchId('');
@@ -189,11 +219,19 @@ export default function BranchCash() {
       {/* Stat cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
         <div className="bg-white rounded-xl border border-slate-200 border-l-4 border-l-emerald-500 shadow-sm p-6">
-          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Available Balance</p>
-          <p className="text-3xl font-bold text-slate-900 mt-2">
-            ₹{balance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            Available Balance
           </p>
-          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">Spendable amount</p>
+          <p className="text-3xl font-bold text-slate-900 mt-2">
+            ₹
+            {balance.toLocaleString('en-IN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">
+            Spendable amount
+          </p>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
@@ -201,9 +239,15 @@ export default function BranchCash() {
             <ArrowDownIcon className="w-4 h-4 text-emerald-500" /> Total Credits
           </p>
           <p className="text-2xl font-bold text-slate-900 mt-2">
-            ₹{credits.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            ₹
+            {credits.toLocaleString('en-IN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </p>
-          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">From HO or branches</p>
+          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">
+            From HO or branches
+          </p>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
@@ -211,9 +255,15 @@ export default function BranchCash() {
             <ArrowUpIcon className="w-4 h-4 text-red-500" /> Total Debits
           </p>
           <p className="text-2xl font-bold text-slate-900 mt-2">
-            ₹{debits.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            ₹
+            {debits.toLocaleString('en-IN', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
           </p>
-          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">Spent or transferred</p>
+          <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">
+            Spent or transferred
+          </p>
         </div>
       </div>
 
@@ -223,9 +273,11 @@ export default function BranchCash() {
         <div className="text-sm">
           <p className="font-semibold text-slate-800">How branch cash works</p>
           <p className="mt-1 text-slate-600 leading-relaxed">
-            Funds enter this account <strong className="text-slate-900">only</strong> when the HO approves
-            a fund request or another branch transfers funds to you. You can record 
-            debits for expenses, payments, or transfers up to the available balance.
+            Funds enter this account{' '}
+            <strong className="text-slate-900">only</strong> when the HO approves
+            a fund request or another branch transfers funds to you. You can
+            record debits for expenses, payments, or transfers up to the
+            available balance.
           </p>
         </div>
       </div>
@@ -239,8 +291,10 @@ export default function BranchCash() {
           className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 space-y-5"
         >
           <div>
-            <h3 className="text-lg font-semibold text-slate-900 mb-4 border-b border-slate-100 pb-3">Record New Transaction</h3>
-            
+            <h3 className="text-lg font-semibold text-slate-900 mb-4 border-b border-slate-100 pb-3">
+              Record New Transaction
+            </h3>
+
             <label className="block text-xs font-medium text-slate-700 mb-1.5 uppercase tracking-wide">
               Amount (₹) <span className="text-red-500">*</span>
             </label>
@@ -263,7 +317,10 @@ export default function BranchCash() {
             ) : (
               amountNum > 0 && (
                 <p className="text-xs text-slate-500 mt-1.5">
-                  Remaining after transaction: <span className="font-semibold text-slate-700">₹{remainingAfter.toFixed(2)}</span>
+                  Remaining after transaction:{' '}
+                  <span className="font-semibold text-slate-700">
+                    ₹{remainingAfter.toFixed(2)}
+                  </span>
                 </p>
               )
             )}
@@ -283,7 +340,9 @@ export default function BranchCash() {
               <option value="Salary / wages">Salary / wages</option>
               <option value="Petty cash">Petty cash</option>
               <option value="Transfer to HO">Transfer to HO</option>
-              <option value="Transfer to another branch">Transfer to another branch</option>
+              <option value="Transfer to another branch">
+                Transfer to another branch
+              </option>
               <option value="Emergency">Emergency</option>
               <option value="Other">Other</option>
             </select>
@@ -299,8 +358,8 @@ export default function BranchCash() {
                 value={targetBranchId}
                 onChange={(e) => setTargetBranchId(e.target.value)}
                 className={`w-full border rounded-lg px-4 py-2.5 text-sm outline-none transition-all ${
-                  missingTarget 
-                    ? 'border-red-300 focus:ring-2 focus:ring-red-500' 
+                  missingTarget
+                    ? 'border-red-300 focus:ring-2 focus:ring-red-500'
                     : 'border-slate-300 focus:ring-2 focus:ring-slate-900'
                 }`}
               >
@@ -312,7 +371,8 @@ export default function BranchCash() {
                 ))}
               </select>
               <p className="text-[11px] text-slate-500 mt-1.5">
-                A matching credit will appear in the destination branch's ledger immediately.
+                A matching credit will appear in the destination branch&apos;s
+                ledger immediately.
               </p>
             </div>
           )}
@@ -340,7 +400,9 @@ export default function BranchCash() {
             </button>
             <button
               type="submit"
-              disabled={submitting || willOverdraw || amountNum <= 0 || missingTarget}
+              disabled={
+                submitting || willOverdraw || amountNum <= 0 || missingTarget
+              }
               className="flex-[2] bg-red-600 text-white font-medium py-2.5 rounded-lg shadow-sm disabled:opacity-50 transition-colors text-sm flex items-center justify-center"
             >
               {submitting ? 'Recording...' : 'Record Transaction'}
@@ -354,7 +416,7 @@ export default function BranchCash() {
         <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50">
           <h3 className="font-semibold text-slate-900">Transaction Ledger</h3>
         </div>
-        
+
         {txns.length === 0 ? (
           <p className="p-8 text-center text-slate-500 font-medium">
             No transactions recorded yet.
@@ -384,11 +446,13 @@ export default function BranchCash() {
                         <ArrowUpIcon className="w-5 h-5" />
                       )}
                     </div>
-                    
+
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-semibold text-slate-900 text-sm truncate">{t.purpose}</p>
-                        
+                        <p className="font-semibold text-slate-900 text-sm truncate">
+                          {t.purpose}
+                        </p>
+
                         {/* Fund Request Badge */}
                         {isFundCredit && (
                           <span className="text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded-md font-medium inline-flex items-center gap-1">
@@ -401,8 +465,8 @@ export default function BranchCash() {
                         {t.counterBranch && (
                           <span
                             className={`text-[10px] px-1.5 py-0.5 rounded-md font-medium inline-flex items-center gap-1 border ${
-                              isCredit 
-                                ? 'bg-blue-50 text-blue-700 border-blue-200' 
+                              isCredit
+                                ? 'bg-blue-50 text-blue-700 border-blue-200'
                                 : 'bg-indigo-50 text-indigo-700 border-indigo-200'
                             }`}
                           >
@@ -413,13 +477,13 @@ export default function BranchCash() {
                           </span>
                         )}
                       </div>
-                      
+
                       {t.description && (
                         <p className="text-xs text-slate-500 truncate mt-0.5">
                           {t.description}
                         </p>
                       )}
-                      
+
                       <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">
                         {new Date(t.createdAt).toLocaleString('en-GB')}
                         {t.reference && (
@@ -430,7 +494,7 @@ export default function BranchCash() {
                       </p>
                     </div>
                   </div>
-                  
+
                   <p
                     className={`font-bold whitespace-nowrap ml-4 text-base ${
                       isCredit ? 'text-emerald-600' : 'text-slate-900'

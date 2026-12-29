@@ -1,6 +1,7 @@
 // app/components/EstimateAgreement.jsx
 'use client';
 import { forwardRef } from 'react';
+import Image from 'next/image';
 
 const num = (v, fallback = 0) => {
   const n = Number(v);
@@ -96,19 +97,25 @@ const EstimateAgreement = forwardRef(function EstimateAgreement({ order, staff, 
   const totalEstimatedAmount = items.reduce((sum, item) => sum + num(item.itemPrice), 0);
   const branchCode = order.branch?.code || 'HO';
   const docNo = `GC/EA/${branchCode}/${order.id.slice(-6).toUpperCase()}`;
-  const customerId = customer?.id ? customer.id.slice(-6).toUpperCase() : (order.customerId ? order.customerId.slice(-6).toUpperCase() : '—');
+  const customerId = customer?.id
+    ? customer.id.slice(-6).toUpperCase()
+    : order.customerId
+    ? order.customerId.slice(-6).toUpperCase()
+    : '—';
 
   return (
     <div ref={ref} style={S.page}>
-      
+
       {/* ================= HEADER ================= */}
       <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid #111827', paddingBottom: '10px', marginBottom: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <img
+          <Image
             src="/images/gcentro_logo.png"
             alt="Gold Centro"
-            crossOrigin="anonymous"
-            style={{ width: '60px', height: '60px', objectFit: 'contain' }}
+            width={60}
+            height={60}
+            priority
+            style={{ objectFit: 'contain' }}
           />
           <div>
             <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 700, letterSpacing: '0.5px' }}>
@@ -194,7 +201,7 @@ const EstimateAgreement = forwardRef(function EstimateAgreement({ order, staff, 
             ))
           )}
         </tbody>
-        
+
         <tfoot>
           <tr>
             <td colSpan={4} style={{ ...S.td, textAlign: 'right', fontWeight: 700, backgroundColor: '#f3f4f6' }}>
@@ -219,7 +226,7 @@ const EstimateAgreement = forwardRef(function EstimateAgreement({ order, staff, 
           <li style={S.li}>വിശദമായ പരിശോധനയ്ക്കും ക്ലീനിംഗിനും ശേഷം, കല്ലുകൾ/സ്വർണ്ണമല്ലാത്ത വസ്തുക്കൾ നീക്കം ചെയ്തതിന് ശേഷം, ആവശ്യമെങ്കിൽ മാത്രം ഉരുക്കി/കരിക്കുന്നതിലൂടെ അന്തിമ മൂല്യനിർണ്ണയം മാറിയേക്കാമെന്ന് ഞാൻ മനസ്സിലാക്കുന്നു.</li>
           <li style={S.li}>ഉരുക്കുന്നത്/കരിക്കുന്നത് പഴയ നിലയിലേക്ക് തിരിച്ചുകൊണ്ടുവരാൻ കഴിയാത്ത ഒരു പ്രക്രിയയാണെന്ന് എന്നെ അറിയിച്ചിട്ടുണ്ട്. താഴെയുള്ള ബോക്സ് ടിക്ക് ചെയ്ത് ഒപ്പിട്ടാൽ മാത്രമേ ഈ പ്രക്രിയയ്ക്ക് ഞാൻ അറിഞ്ഞുള്ള സമ്മതം നൽകുന്നുള്ളൂ.</li>
         </ol>
-        
+
         <div style={{ marginTop: '12px', paddingTop: '8px', borderTop: '1px dashed #9ca3af', fontSize: '10px' }}>
           <p style={{ margin: '0 0 6px', fontWeight: 700 }}>
             ഉരുക്കുന്നതിന്/കരിക്കുന്നതിനുള്ള പ്രത്യേക സമ്മതം (ഒന്ന് ടിക്ക് ചെയ്യുക):

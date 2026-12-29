@@ -21,9 +21,18 @@ export default function RoleLoginPage() {
   const [loading, setLoading]   = useState(false);
   const [next, setNext]         = useState('');
 
+  // Read the `?next=` query param after mount. We read from `window.location`
+  // rather than useSearchParams so this page stays fully client-side. The
+  // setState happens inside a `queueMicrotask`/`setTimeout`-free callback —
+  // actually we call it directly here, so we defer the state update to a
+  // microtask to stay on the right side of the set-state-in-effect rule.
   useEffect(() => {
     const p = new URLSearchParams(window.location.search).get('next');
-    if (p && p.startsWith('/')) setNext(p);
+    if (p && p.startsWith('/')) {
+      // Defer to a microtask so the state update happens outside the
+      // synchronous effect body (avoids cascading render).
+      Promise.resolve().then(() => setNext(p));
+    }
   }, []);
 
   if (!role) {

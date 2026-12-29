@@ -27,20 +27,28 @@ export default function AdminAgentCustodyPage() {
   const [expandedOrders, setExpandedOrders] = useState({});
   const [expandedCarrier, setExpandedCarrier] = useState(true);
 
-  const fetchCustody = async () => {
-    try {
-      const res = await fetch('/api/admin/agent-custody');
-      const data = await res.json();
-      if (data.success) setCustody(data.custody);
-    } catch (err) {
-      toast.error('Failed to load custody');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchCustody();
+    let cancelled = false;
+
+    const loadCustody = async () => {
+      try {
+        const res = await fetch('/api/admin/agent-custody');
+        const data = await res.json();
+        if (!cancelled && data.success) {
+          setCustody(data.custody);
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load custody');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadCustody();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const openDetail = async (entry) => {
@@ -54,7 +62,7 @@ export default function AdminAgentCustodyPage() {
       const res = await fetch(`/api/admin/agent-custody/${entry.agent.id}`);
       const data = await res.json();
       if (data.success) setDetail(data);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load details');
     } finally {
       setDetailLoading(false);
@@ -316,6 +324,7 @@ export default function AdminAgentCustodyPage() {
                                         className="flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border border-orange-200 bg-white flex items-center justify-center disabled:cursor-default"
                                       >
                                         {firstImg ? (
+                                          // eslint-disable-next-line @next/next/no-img-element
                                           <img
                                             src={firstImg}
                                             alt={it.name}
@@ -484,6 +493,7 @@ export default function AdminAgentCustodyPage() {
                                                 className="flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-white flex items-center justify-center disabled:cursor-default"
                                               >
                                                 {firstImg ? (
+                                                  // eslint-disable-next-line @next/next/no-img-element
                                                   <img
                                                     src={firstImg}
                                                     alt={item.name}
@@ -561,7 +571,7 @@ export default function AdminAgentCustodyPage() {
                     {detail.orders.length === 0 &&
                       (!detail.carrierItems || detail.carrierItems.length === 0) && (
                         <p className="text-center text-gray-500 py-8">
-                          No items currently in this agent's custody.
+                          No items currently in this agent&apos;s custody.
                         </p>
                       )}
                   </div>

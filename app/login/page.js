@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 const options = [
   {
@@ -18,9 +18,14 @@ const options = [
   // { href: '/login/admin', label: 'Admin', desc: 'Operations dashboard', icon: ... },
 ];
 
+// A store that reports false during SSR and true after hydration.
+// Replaces the "mounted" flag that was previously set in an effect.
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
 export default function LoginLanding() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
 
   return (
     <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-black p-6">
@@ -58,7 +63,6 @@ export default function LoginLanding() {
             />
           </div>
 
-          
           <p
             className={`mt-3 text-sm md:text-base text-gray-400 tracking-wide transition-all duration-700 delay-200 ${
               mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'

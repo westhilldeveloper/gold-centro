@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef } from 'react';
+import Image from 'next/image';
 
 // Safe number coercion
 const num = (v, fallback = 0) => {
@@ -172,16 +173,14 @@ const PostEstimationDocument = forwardRef(function PostEstimationDocument(
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <img
+          <Image
             src="/images/gcentro_logo.png"
             alt="Gold Centro"
-            crossOrigin="anonymous"
-            style={{
-              width: '64px',
-              height: '64px',
-              objectFit: 'contain',
-              flexShrink: 0,
-            }}
+            width={64}
+            height={64}
+            priority
+            unoptimized
+            style={{ objectFit: 'contain', flexShrink: 0 }}
           />
           <div>
             <h1
@@ -353,9 +352,8 @@ const PostEstimationDocument = forwardRef(function PostEstimationDocument(
           Valuation Summary
         </p>
 
-         <table style={S.table}>
+        <table style={S.table}>
           <colgroup>
-            {/* ✅ UPDATED: slightly wider to fit "SL No" */}
             <col style={{ width: '36px' }} />
             <col />
             <col style={{ width: '48px' }} />
@@ -366,7 +364,6 @@ const PostEstimationDocument = forwardRef(function PostEstimationDocument(
           </colgroup>
           <thead>
             <tr>
-              {/* ✅ UPDATED: changed '#' to 'SL No' */}
               <th style={{ ...S.th, textAlign: 'center' }}>SL No</th>
               <th style={{ ...S.th, textAlign: 'left' }}>Item</th>
               <th style={{ ...S.th, textAlign: 'right' }}>Count</th>
@@ -395,9 +392,7 @@ const PostEstimationDocument = forwardRef(function PostEstimationDocument(
             ) : (
               itemRows.map((it, idx) => (
                 <tr key={it.id || idx}>
-                  <td style={{ ...S.td, textAlign: 'center' }}>
-                    {idx + 1}
-                  </td>
+                  <td style={{ ...S.td, textAlign: 'center' }}>{idx + 1}</td>
                   <td style={S.td}>
                     <span style={{ fontWeight: 600 }}>{it.name}</span>
                     {it.purity && (
@@ -412,9 +407,7 @@ const PostEstimationDocument = forwardRef(function PostEstimationDocument(
                       </span>
                     )}
                   </td>
-                  <td style={{ ...S.td, textAlign: 'right' }}>
-                    {it.count}
-                  </td>
+                  <td style={{ ...S.td, textAlign: 'right' }}>{it.count}</td>
                   <td style={{ ...S.td, textAlign: 'right' }}>
                     {it.grossWeight.toFixed(2)}
                   </td>
@@ -597,10 +590,10 @@ function PledgeClauses({ order }) {
 
       <ol style={S.ol}>
         <li style={S.li}>
-          The jewellery described above has been pledged by me with the Bank/NBFC
-          named in the &quot;Pledged Gold Details&quot; section. I request Gold
-          Centro to assist in releasing the pledged gold by paying the
-          outstanding dues directly to the Bank/NBFC.
+          The jewellery described above has been pledged by me with the
+          Bank/NBFC named in the &quot;Pledged Gold Details&quot; section. I
+          request Gold Centro to assist in releasing the pledged gold by paying
+          the outstanding dues directly to the Bank/NBFC.
         </li>
         <li style={S.li}>
           I am the sole and lawful owner of the pledged jewellery. I have

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import Image from 'next/image';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import {
@@ -17,33 +18,54 @@ export default function MeltIntoBarModal({
   selectedItems,
   defaultPurity,
 }) {
-  const [weight, setWeight] = useState('');
-  const [purity, setPurity] = useState(defaultPurity);
+  if (!isOpen) return null;
+
+  // Derive a key from the selection so the form remounts (and resets) whenever
+  // the modal reopens or the selected items / purity change. This replaces
+  // the old reset-on-open effect without any setState-in-effect.
+  const selectionKey = `${selectedItems.map((i) => i.id).join(',')}|${defaultPurity}`;
+
+  return (
+    <MeltIntoBarForm
+      key={selectionKey}
+      onClose={onClose}
+      onSubmit={onSubmit}
+      submitting={submitting}
+      selectedItems={selectedItems}
+      defaultPurity={defaultPurity}
+    />
+  );
+}
+
+function MeltIntoBarForm({
+  onClose,
+  onSubmit,
+  submitting,
+  selectedItems,
+  defaultPurity,
+}) {
+  const totalInput = selectedItems.reduce((s, i) => s + i.netWeight, 0);
+
+  // Derive the initial purity once from props (no effect needed)
+  const purities = new Set(
+    selectedItems.map((it) => it.order?.purity).filter(Boolean)
+  );
+  const initialPurity =
+    purities.size === 1
+      ? Array.from(purities)[0]
+      : defaultPurity !== 'MIXED'
+      ? defaultPurity
+      : '24K';
+
+  // Initialize state directly from props — the key on this component guarantees
+  // a fresh mount (and fresh initial values) each time the modal opens.
+  const [weight, setWeight] = useState(
+    totalInput > 0 ? totalInput.toFixed(2) : ''
+  );
+  const [purity, setPurity] = useState(initialPurity);
   const [imageUrl, setImageUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [uploading, setUploading] = useState(false);
-
-  const totalInput = selectedItems.reduce((s, i) => s + i.netWeight, 0);
-
-  useEffect(() => {
-    if (isOpen && selectedItems.length > 0) {
-      setWeight(totalInput.toFixed(2));
-
-      const purities = new Set(
-        selectedItems.map((it) => it.order?.purity).filter(Boolean)
-      );
-      const defaultP =
-        purities.size === 1
-          ? Array.from(purities)[0]
-          : defaultPurity !== 'MIXED'
-          ? defaultPurity
-          : '24K';
-
-      setPurity(defaultP);
-      setImageUrl('');
-      setNotes('');
-    }
-  }, [isOpen, totalInput, defaultPurity, selectedItems]);
 
   const handleImage = async (e) => {
     const file = e.target.files[0];
@@ -52,7 +74,10 @@ export default function MeltIntoBarModal({
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('upload_preset', process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET);
+      formData.append(
+        'upload_preset',
+        process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET
+      );
       const res = await fetch(
         `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/image/upload`,
         { method: 'POST', body: formData }
@@ -67,8 +92,6 @@ export default function MeltIntoBarModal({
       setUploading(false);
     }
   };
-
-  if (!isOpen) return null;
 
   return (
     <motion.div
@@ -102,12 +125,21 @@ export default function MeltIntoBarModal({
 
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           <div className="bg-gray-50 rounded-xl p-3 max-h-32 overflow-y-auto">
-            <p className="text-xs text-gray-500 font-medium mb-2">Melted from:</p>
+            <p className="text-xs text-gray-500 font-medium mb-2">
+              Melted from:
+            </p>
             <div className="space-y-1">
               {selectedItems.map((it) => (
-                <div key={it.id} className="flex items-center justify-between text-xs">
-                  <span className="text-gray-700">{it.name} ×{it.count}</span>
-                  <span className="font-medium text-gray-900">{it.netWeight.toFixed(2)}g</span>
+                <div
+                  key={it.id}
+                  className="flex items-center justify-between text-xs"
+                >
+                  <span className="text-gray-700">
+                    {it.name} ×{it.count}
+                  </span>
+                  <span className="font-medium text-gray-900">
+                    {it.netWeight.toFixed(2)}g
+                  </span>
                 </div>
               ))}
             </div>
@@ -127,7 +159,9 @@ export default function MeltIntoBarModal({
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Purity</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Purity
+              </label>
               <select
                 value={purity}
                 onChange={(e) => setPurity(e.target.value)}
@@ -142,14 +176,20 @@ export default function MeltIntoBarModal({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Bar Photo</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Bar Photo
+            </label>
             {imageUrl ? (
               <div className="relative inline-block">
-                <img
-                  src={imageUrl}
-                  alt="Bar"
-                  className="w-32 h-32 object-cover rounded-xl border border-gray-200"
-                />
+                <div className="relative w-32 h-32 rounded-xl overflow-hidden border border-gray-200">
+                  <Image
+                    src={imageUrl}
+                    alt="Bar"
+                    fill
+                    sizes="128px"
+                    className="object-cover"
+                  />
+                </div>
                 <button
                   onClick={() => setImageUrl('')}
                   className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1"
@@ -187,8 +227,11 @@ export default function MeltIntoBarModal({
           {weight && totalInput > 0 && (
             <div className="bg-orange-50 border border-orange-200 rounded-xl p-3 text-xs text-orange-800">
               💡 Weight loss:{' '}
-              <strong>{(totalInput - parseFloat(weight || 0)).toFixed(2)}g</strong>{' '}
-              ({((1 - parseFloat(weight || 0) / totalInput) * 100).toFixed(1)}%)
+              <strong>
+                {(totalInput - parseFloat(weight || 0)).toFixed(2)}g
+              </strong>{' '}
+              ({( (1 - parseFloat(weight || 0) / totalInput) * 100 ).toFixed(1)}
+              %)
             </div>
           )}
         </div>

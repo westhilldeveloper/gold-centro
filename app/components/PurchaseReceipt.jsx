@@ -62,11 +62,14 @@ const PurchaseReceipt = forwardRef(function PurchaseReceipt({ order }, ref) {
       >
         <div className="flex items-center gap-3">
           <div className="w-16 h-16 relative flex-shrink-0">
-            <img
+            <Image
               src="/images/gcentro_logo.png"
               alt="Gold Centro"
-              className="w-16 h-16 object-contain"
-              crossOrigin="anonymous"
+              fill
+              sizes="64px"
+              priority
+              unoptimized
+              className="object-contain"
             />
           </div>
           <div>
@@ -311,9 +314,7 @@ const PurchaseReceipt = forwardRef(function PurchaseReceipt({ order }, ref) {
 
       {/* Amount in words */}
       <div className="text-right mb-2 text-[12px]">
-        <p className="font-bold">
-          Net Payable: ₹ {totalPayable.toFixed(2)}
-        </p>
+        <p className="font-bold">Net Payable: ₹ {totalPayable.toFixed(2)}</p>
       </div>
 
       <div className="mb-4">
@@ -362,10 +363,7 @@ const PurchaseReceipt = forwardRef(function PurchaseReceipt({ order }, ref) {
         </div>
       </div>
 
-      <p
-        className="text-center text-[9px] mt-6"
-        style={{ color: '#9ca3af' }}
-      >
+      <p className="text-center text-[9px] mt-6" style={{ color: '#9ca3af' }}>
         This is a computer-generated receipt. Generated on{' '}
         {new Date().toLocaleString('en-IN')}
       </p>

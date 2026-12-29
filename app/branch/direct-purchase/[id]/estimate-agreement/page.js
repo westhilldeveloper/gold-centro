@@ -1,4 +1,3 @@
-// app/branch/direct-purchase/[id]/estimate-agreement/page.js
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -18,19 +17,32 @@ export default function EstimateAgreementPage() {
 
   useEffect(() => {
     if (!id) return;
-    setLoading(true);
-    setError(null);
-    fetch(`/api/branch/direct-purchase/${id}`, { credentials: 'include' })
-      .then(async (r) => {
+    let cancelled = false;
+
+    const loadOrder = async () => {
+      try {
+        const r = await fetch(`/api/branch/direct-purchase/${id}`, {
+          credentials: 'include',
+        });
         const json = await r.json();
         if (!r.ok) throw new Error(json.error || `HTTP ${r.status}`);
         if (!json.success) throw new Error(json.error || 'API returned failure');
-        setData(json);
-      })
-      .catch((err) => {
-        setError(err.message);
-      })
-      .finally(() => setLoading(false));
+        if (!cancelled) {
+          setData(json);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const handlePrint = async () => {
@@ -52,19 +64,27 @@ export default function EstimateAgreementPage() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('upload_preset', process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET);
+      formData.append(
+        'upload_preset',
+        process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET
+      );
       const cloudRes = await fetch(
         `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/auto/upload`,
         { method: 'POST', body: formData }
       );
       const cloudData = await cloudRes.json();
-      if (!cloudRes.ok) throw new Error(cloudData.error?.message || 'Cloudinary failed');
+      if (!cloudRes.ok) {
+        throw new Error(cloudData.error?.message || 'Cloudinary failed');
+      }
 
-      const res = await fetch(`/api/branch/direct-purchase/${id}/upload-estimate-agreement`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agreementUrl: cloudData.secure_url }),
-      });
+      const res = await fetch(
+        `/api/branch/direct-purchase/${id}/upload-estimate-agreement`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agreementUrl: cloudData.secure_url }),
+        }
+      );
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
 
@@ -107,9 +127,12 @@ export default function EstimateAgreementPage() {
     <div className="max-w-3xl mx-auto space-y-6 pb-12 mt-10">
       <Toaster position="top-center" />
       <div className="bg-white p-8 rounded-3xl shadow-lg border-t-4 border-yellow-500 text-center">
-        <h1 className="text-3xl font-bold text-gray-900">Sign Estimate Agreement</h1>
+        <h1 className="text-3xl font-bold text-gray-900">
+          Sign Estimate Agreement
+        </h1>
         <p className="text-gray-500 mt-2 max-w-lg mx-auto">
-          Print the document, get the customer's signature agreeing to the melting process, and upload the signed copy.
+          Print the document, get the customer&apos;s signature agreeing to the
+          melting process, and upload the signed copy.
         </p>
         <div className="flex flex-col sm:flex-row gap-4 mt-8">
           <button
@@ -131,7 +154,14 @@ export default function EstimateAgreementPage() {
           </label>
         </div>
       </div>
-      <div style={{ position: 'fixed', left: '-10000px', top: 0, pointerEvents: 'none' }}>
+      <div
+        style={{
+          position: 'fixed',
+          left: '-10000px',
+          top: 0,
+          pointerEvents: 'none',
+        }}
+      >
         <EstimateAgreement
           ref={pdfRef}
           order={data.order}

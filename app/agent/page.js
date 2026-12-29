@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
@@ -13,15 +13,15 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
 import AgentStatCard from '../components/AgentStatCard';
-import { getSocket } from '../../lib/socket'; // 👈 1. Import getSocket
+import { getSocket } from '../../lib/socket';
 
 export default function AgentDashboard() {
   const { user } = useAuth();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // 👈 2. Move the fetch logic into a reusable function
-  const fetchStats = async () => {
+  // Stable fetch function for reuse (socket refreshes, future actions)
+  const fetchStats = useCallback(async () => {
     if (!user?.id) return;
     try {
       const res = await fetch(`/api/agent/dashboard?agentId=${user.id}`);
@@ -32,21 +32,39 @@ export default function AgentDashboard() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
+  // Keep a ref to the latest fetchStats for socket listeners
+  const fetchStatsRef = useRef(fetchStats);
+  useEffect(() => {
+    fetchStatsRef.current = fetchStats;
+  }, [fetchStats]);
+
+  // ---- Initial load + socket listeners ----
   useEffect(() => {
     if (!user?.id) return;
+    let cancelled = false;
 
-    // Initial fetch
-    fetchStats();
+    // Initial fetch — state updates happen after await
+    const loadInitial = async () => {
+      try {
+        const res = await fetch(`/api/agent/dashboard?agentId=${user.id}`);
+        const d = await res.json();
+        if (!cancelled && d.success) setStats(d.stats);
+      } catch (err) {
+        console.error('Failed to fetch stats:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
 
-    // 👈 3. Setup Socket Listener
+    loadInitial();
+
+    // Socket listeners — any of these events likely changed the agent's stats
     const socket = getSocket();
 
-    // If any of these happen, the agent's stats likely changed.
-    // We just re-fetch to get the most accurate up-to-date numbers.
     const refreshDashboard = () => {
-      fetchStats();
+      fetchStatsRef.current();
     };
 
     socket.on('new-assignment', refreshDashboard);
@@ -54,7 +72,7 @@ export default function AgentDashboard() {
     socket.on('offer-updated', refreshDashboard);
 
     return () => {
-      // 4. Cleanup listeners
+      cancelled = true;
       socket.off('new-assignment', refreshDashboard);
       socket.off('order-updated', refreshDashboard);
       socket.off('offer-updated', refreshDashboard);
@@ -107,7 +125,9 @@ export default function AgentDashboard() {
         />
         <AgentStatCard
           label="In Custody"
-          value={`${Object.values(stats.custodyTotals).reduce((s, w) => s + w, 0).toFixed(2)}g`}
+          value={`${Object.values(stats.custodyTotals)
+            .reduce((s, w) => s + w, 0)
+            .toFixed(2)}g`}
           icon={CubeIcon}
           color="purple"
           subtitle="Not yet deposited"
@@ -130,9 +150,14 @@ export default function AgentDashboard() {
           ) : (
             <div className="space-y-2">
               {Object.entries(stats.custodyTotals).map(([purity, weight]) => (
-                <div key={purity} className="flex justify-between py-2 border-b border-gray-100 last:border-0">
+                <div
+                  key={purity}
+                  className="flex justify-between py-2 border-b border-gray-100 last:border-0"
+                >
                   <span className="text-gray-600">{purity}</span>
-                  <span className="font-bold text-gray-900">{weight.toFixed(2)}g</span>
+                  <span className="font-bold text-gray-900">
+                    {weight.toFixed(2)}g
+                  </span>
                 </div>
               ))}
             </div>
@@ -154,9 +179,14 @@ export default function AgentDashboard() {
           ) : (
             <div className="space-y-2">
               {Object.entries(stats.depositsTotals).map(([purity, weight]) => (
-                <div key={purity} className="flex justify-between py-2 border-b border-gray-100 last:border-0">
+                <div
+                  key={purity}
+                  className="flex justify-between py-2 border-b border-gray-100 last:border-0"
+                >
                   <span className="text-gray-600">{purity}</span>
-                  <span className="font-bold text-gray-900">{weight.toFixed(2)}g</span>
+                  <span className="font-bold text-gray-900">
+                    {weight.toFixed(2)}g
+                  </span>
                 </div>
               ))}
             </div>

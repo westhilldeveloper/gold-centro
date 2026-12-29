@@ -9,12 +9,6 @@ import {
   MagnifyingGlassIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ClockIcon,
-  FireIcon,
-  CheckCircleIcon,
-  XCircleIcon,
-  TruckIcon,
-  UserCircleIcon,
   ArrowPathIcon,
   FunnelIcon,
   XMarkIcon,
@@ -42,7 +36,10 @@ const STATUS_CONFIG = {
 };
 
 const getStatusCfg = (status) =>
-  STATUS_CONFIG[status] || { label: (status || '').replace(/_/g, ' '), color: 'bg-gray-100 text-gray-700' };
+  STATUS_CONFIG[status] || {
+    label: (status || '').replace(/_/g, ' '),
+    color: 'bg-gray-100 text-gray-700',
+  };
 
 export default function AdminAllOrdersPage() {
   const router = useRouter();
@@ -66,7 +63,7 @@ export default function AdminAllOrdersPage() {
 
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  // ---------- Load ----------
+  // ---------- Load (used after user actions / refresh) ----------
   const load = useCallback(
     async (opts = {}) => {
       const p = opts.page ?? page;
@@ -104,24 +101,60 @@ export default function AdminAllOrdersPage() {
     [page, status, search, from, to]
   );
 
+  // ---------- Initial load / filter change ----------
   useEffect(() => {
-    load({ page: 1 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let cancelled = false;
+
+    const loadFirstPage = async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          page: '1',
+          limit: String(PAGE_SIZE),
+        });
+        if (status && status !== 'ALL') params.set('status', status);
+        if (search) params.set('search', search);
+        if (from) params.set('from', from);
+        if (to) params.set('to', to);
+
+        const res = await fetch(`/api/admin/orders?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error);
+
+        if (!cancelled) {
+          setOrders(data.orders || []);
+          setGroups(data.groups || null);
+          const pg = data.pagination || {};
+          setPage(pg.page || 1);
+          setTotal(pg.total ?? 0);
+          setTotalPages(pg.totalPages || 1);
+        }
+      } catch (err) {
+        if (!cancelled) toast.error('Failed to load orders: ' + err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadFirstPage();
+
+    return () => {
+      cancelled = true;
+    };
   }, [status, search, from, to]);
 
-    // 👈 1. Use a ref to always hold the latest `load` function
+  // Use a ref to always hold the latest `load` function for socket listeners
   const loadRef = useRef(load);
   useEffect(() => {
     loadRef.current = load;
   }, [load]);
 
-  // 👈 2. Setup Socket Listeners for real-time updates
+  // Setup Socket Listeners for real-time updates
   useEffect(() => {
     const socket = getSocket();
 
     const handleRealtimeUpdate = () => {
       // Silently refresh the current page and stats
-      // We use loadRef.current to avoid stale closures
       loadRef.current({ refresh: true });
     };
 
@@ -139,7 +172,7 @@ export default function AdminAllOrdersPage() {
     };
   }, []);
 
-  // Debounce the search input → apply on Enter or after 400 ms of inactivity
+  // Debounce the search input → apply after 400 ms of inactivity
   useEffect(() => {
     const t = setTimeout(() => setSearch(searchInput.trim()), 400);
     return () => clearTimeout(t);
@@ -160,8 +193,7 @@ export default function AdminAllOrdersPage() {
     setPage(1);
   };
 
-  const hasActiveFilters =
-    status !== 'ALL' || search || from || to;
+  const hasActiveFilters = status !== 'ALL' || search || from || to;
 
   const formatPrice = (o) =>
     (
@@ -202,7 +234,7 @@ export default function AdminAllOrdersPage() {
             </h1>
             <p className="text-gray-500 mt-1">
               Complete order history with status, filters, and drill-through to
-              each order's journey
+              each order&apos;s journey
             </p>
           </div>
           <button
@@ -440,21 +472,27 @@ export default function AdminAllOrdersPage() {
                         </p>
                       </div>
 
-                      {/* Agent */}
-                    
                       {/* Agent / Staff */}
                       <div className="md:col-span-2 min-w-0">
                         <p className="text-xs text-gray-500">
                           {o.orderType === 'BRANCH_DIRECT' ? 'Staff' : 'Agent'}
                         </p>
                         <p className="text-sm text-gray-900 truncate">
-                          {o.orderType === 'BRANCH_DIRECT' 
-                            ? (o.staff?.name || '—') 
-                            : (o.agent?.name || <span className="text-gray-400 italic">Not assigned</span>)}
+                          {o.orderType === 'BRANCH_DIRECT'
+                            ? o.staff?.name || '—'
+                            : o.agent?.name || (
+                                <span className="text-gray-400 italic">
+                                  Not assigned
+                                </span>
+                              )}
                         </p>
-                        {(o.orderType === 'BRANCH_DIRECT' ? o.staff?.phone : o.agent?.phone) && (
+                        {(o.orderType === 'BRANCH_DIRECT'
+                          ? o.staff?.phone
+                          : o.agent?.phone) && (
                           <p className="text-[11px] text-gray-500 truncate">
-                            {o.orderType === 'BRANCH_DIRECT' ? o.staff.phone : o.agent.phone}
+                            {o.orderType === 'BRANCH_DIRECT'
+                              ? o.staff.phone
+                              : o.agent.phone}
                           </p>
                         )}
                       </div>

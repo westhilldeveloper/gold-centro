@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CubeIcon,
@@ -18,7 +19,6 @@ import {
 import ItemPipelineModal from '../../components/ItemPipelineModal';
 
 // Normalize whatever image shape the backend returns into an array of URLs.
-// Handles: imageUrls (array), imageUrl (singular, legacy), null/undefined.
 function getImageUrls(item) {
   if (!item) return [];
   if (Array.isArray(item.imageUrls) && item.imageUrls.length > 0) {
@@ -45,13 +45,25 @@ export default function StockPage() {
   const [pipelineItemId, setPipelineItemId] = useState(null);
 
   useEffect(() => {
-    fetch('/api/admin/stock-overview')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setData(d);
-      })
-      .catch((err) => console.error('Failed to load:', err))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const r = await fetch('/api/admin/stock-overview');
+        const d = await r.json();
+        if (!cancelled && d.success) setData(d);
+      } catch (err) {
+        console.error('Failed to load:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (loading) {
@@ -399,9 +411,12 @@ export default function StockPage() {
             >
               <XMarkIcon className="w-8 h-8" />
             </button>
-            <img
+            <Image
               src={previewImage}
               alt="Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
               className="max-w-full max-h-full object-contain rounded-lg"
               onClick={(e) => e.stopPropagation()}
             />
@@ -426,10 +441,10 @@ function ItemImageCarousel({ images, alt, onPreview, size = 80 }) {
   const [index, setIndex] = useState(0);
   const total = images.length;
 
-  // Guard against index drift when the source array changes
-  useEffect(() => {
-    if (index >= total) setIndex(0);
-  }, [total, index]);
+  // Derive a safe index instead of correcting state in an effect.
+  // If the images array shrinks and `index` is now out of range,
+  // we simply display the clamped index without mutating state.
+  const safeIndex = total > 0 && index < total ? index : 0;
 
   if (total === 0) {
     return (
@@ -445,7 +460,7 @@ function ItemImageCarousel({ images, alt, onPreview, size = 80 }) {
     );
   }
 
-  const current = images[index];
+  const current = images[safeIndex];
   const hasMultiple = total > 1;
 
   const goPrev = (e) => {
@@ -468,12 +483,14 @@ function ItemImageCarousel({ images, alt, onPreview, size = 80 }) {
           e.stopPropagation();
           onPreview(current);
         }}
-        className="w-full h-full block"
+        className="relative w-full h-full block"
       >
-        <img
+        <Image
           src={current}
           alt={alt || 'item'}
-          className="w-full h-full object-cover"
+          fill
+          sizes={`${size}px`}
+          className="object-cover"
           draggable={false}
         />
       </button>
@@ -502,7 +519,7 @@ function ItemImageCarousel({ images, alt, onPreview, size = 80 }) {
 
           {/* Counter badge */}
           <span className="absolute bottom-0.5 right-0.5 text-[9px] bg-black/60 text-white px-1.5 py-0.5 rounded-full leading-none">
-            {index + 1}/{total}
+            {safeIndex + 1}/{total}
           </span>
         </>
       )}

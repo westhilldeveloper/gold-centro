@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Image from 'next/image';
 import { useAuth } from '../../context/AuthContext';
 import { getSocket } from '../../../lib/socket';
 import { motion } from 'framer-motion';
@@ -12,7 +13,6 @@ import {
   EyeIcon,
   CurrencyRupeeIcon,
   CheckCircleIcon,
-  XCircleIcon,
   PhotoIcon,
 } from '@heroicons/react/24/outline';
 import CustomerDetailsModal from '../../components/CustomerDetailsModal';
@@ -46,7 +46,7 @@ export default function AdminOrdersPage() {
   const [approving, setApproving] = useState({});
   const [previewImage, setPreviewImage] = useState(null);
 
-    useEffect(() => {
+  useEffect(() => {
     if (!user || user.role !== 'ADMIN') return;
 
     const controller = new AbortController();
@@ -92,43 +92,35 @@ export default function AdminOrdersPage() {
       toast.success('New order received!');
     };
 
-    // 2. Any Order State Change (Assigned, Arrived, Offer Sent, etc.)
+    // 2. Any Order State Change
     const onOrderChanged = (updatedOrder) => {
-      // Update Pending Orders (Ready to assign list)
       setPendingOrders((prev) => {
-        // If the status is OTP_VERIFIED, it belongs here. Update or add it.
         if (updatedOrder.status === 'OTP_VERIFIED') {
           const exists = prev.some((o) => o.id === updatedOrder.id);
-          return exists 
-            ? prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)) 
+          return exists
+            ? prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
             : [updatedOrder, ...prev];
         }
-        // If it's any other status (e.g., AGENT_ASSIGNED), remove it from this list.
         return prev.filter((o) => o.id !== updatedOrder.id);
       });
 
-      // Update Pending Approvals (Agent Offer list)
       setPendingApprovalOrders((prev) => {
-        // Check if the status belongs in the approval tab
-        // (Adjust 'PENDING_APPROVAL' to whatever status your DB uses when agent sends an offer)
         const isPendingApproval = ['PENDING_APPROVAL', 'AGENT_OFFER_SENT'].includes(updatedOrder.status);
-
         if (isPendingApproval) {
           const exists = prev.some((o) => o.id === updatedOrder.id);
           return exists
             ? prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
             : [updatedOrder, ...prev];
         }
-        // If it's no longer pending approval, remove it.
         return prev.filter((o) => o.id !== updatedOrder.id);
       });
     };
 
     // 3. Attach Listeners
     socket.on('new-order', onNewOrder);
-    socket.on('offer-updated', onOrderChanged);   // From admin-review & verify-agent
-    socket.on('order-assigned', onOrderChanged);  // From assign route
-    socket.on('order-updated', onOrderChanged);   // From other status changes
+    socket.on('offer-updated', onOrderChanged);
+    socket.on('order-assigned', onOrderChanged);
+    socket.on('order-updated', onOrderChanged);
 
     // 4. Cleanup
     return () => {
@@ -199,8 +191,6 @@ export default function AdminOrdersPage() {
       const data = await res.json();
       if (data.success) {
         toast.success('✅ Rate updated!');
-        // const socket = getSocket();
-        // socket.emit('rate-updated', data.rate);
         setRate24k('');
         setRate22k('');
       } else {
@@ -212,49 +202,49 @@ export default function AdminOrdersPage() {
   };
 
   const assignAgent = async (orderId, agentId) => {
-  if (!agentId) { toast.error('Please select an agent'); return; }
-  setAssigning((prev) => ({ ...prev, [orderId]: true }));
-  try {
-    const res = await fetch('/api/orders/assign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ orderId, agentId }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Assignment failed');
-    toast.success('✅ Agent assigned!');
-    setPendingOrders((prev) => prev.filter((o) => o.id !== orderId));
-    // ❌ REMOVED: socket.emit('agent-assigned', data.order)
-  } catch (err) {
-    toast.error('❌ ' + err.message);
-  } finally {
-    setAssigning((prev) => ({ ...prev, [orderId]: false }));
-  }
-};
+    if (!agentId) {
+      toast.error('Please select an agent');
+      return;
+    }
+    setAssigning((prev) => ({ ...prev, [orderId]: true }));
+    try {
+      const res = await fetch('/api/orders/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderId, agentId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Assignment failed');
+      toast.success('✅ Agent assigned!');
+      setPendingOrders((prev) => prev.filter((o) => o.id !== orderId));
+    } catch (err) {
+      toast.error('❌ ' + err.message);
+    } finally {
+      setAssigning((prev) => ({ ...prev, [orderId]: false }));
+    }
+  };
 
   const handleAdminReview = async (orderId, action, offerPrice, comment) => {
-  setApproving((prev) => ({ ...prev, [orderId]: true }));
-  try {
-    const res = await fetch('/api/orders/admin-review', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ orderId, adminId: user.id, action, offerPrice, comment }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed');
-    toast.success(
-      '✅ ' + (action === 'accept_agent_offer' ? 'Offer accepted!' : 'Proposal sent!')
-    );
-    // No refetch, no client emit. The server's `offer-updated` broadcast
-    // will patch `pendingApprovalOrders` (including for this tab).
-  } catch (err) {
-    toast.error('❌ ' + err.message);
-  } finally {
-    setApproving((prev) => ({ ...prev, [orderId]: false }));
-  }
-};
+    setApproving((prev) => ({ ...prev, [orderId]: true }));
+    try {
+      const res = await fetch('/api/orders/admin-review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderId, adminId: user.id, action, offerPrice, comment }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Failed');
+      toast.success(
+        '✅ ' + (action === 'accept_agent_offer' ? 'Offer accepted!' : 'Proposal sent!')
+      );
+    } catch (err) {
+      toast.error('❌ ' + err.message);
+    } finally {
+      setApproving((prev) => ({ ...prev, [orderId]: false }));
+    }
+  };
 
   const viewCustomer = async (customerId) => {
     try {
@@ -335,11 +325,11 @@ export default function AdminOrdersPage() {
           </button>
 
           <Link
-    href="/admin/orders/all"
-    className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
-  >
-    View all orders →
-  </Link>
+            href="/admin/orders/all"
+            className="inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800 font-medium"
+          >
+            View all orders →
+          </Link>
         </div>
 
         {activeTab === 'orders' && (
@@ -607,7 +597,7 @@ function OrderCard({ order, agents, assigning, onAssign, onView }) {
         </div>
       </div>
 
-      {/* Pledge info — read-only, only shown if agent has flagged it */}
+      {/* Pledge info */}
       <PledgeSection order={order} compact />
     </div>
   );
@@ -632,7 +622,7 @@ function ApprovalCard({
   const totalNet = items.reduce((s, it) => s + (it.netWeight || 0), 0);
   const totalCount = items.reduce((s, it) => s + (it.count || 0), 0);
   const totalStone = items.reduce((s, it) => s + (it.stoneWeight || 0), 0);
-const totalDust = items.reduce((s, it) => s + (it.dustWeight || 0), 0);
+  const totalDust = items.reduce((s, it) => s + (it.dustWeight || 0), 0);
 
   const declarationMissing = order.isPledged && !order.pledgeDeclarationUrl;
 
@@ -683,7 +673,7 @@ const totalDust = items.reduce((s, it) => s + (it.dustWeight || 0), 0);
         </div>
       </div>
 
-      {/* Pledge info — read-only */}
+      {/* Pledge info */}
       {order.isPledged && (
         <div className="px-4 pb-2">
           <PledgeSection order={order} />
@@ -691,151 +681,145 @@ const totalDust = items.reduce((s, it) => s + (it.dustWeight || 0), 0);
       )}
 
       {/* Items Grid with photos */}
-      {/* Items Grid with photos */}
-<div className="px-4 pb-4 pt-2">
-  <p className="text-sm font-semibold text-gray-700 mb-3">
-    📦 Items ({items.length}) • {totalCount} pc
-  </p>
+      <div className="px-4 pb-4 pt-2">
+        <p className="text-sm font-semibold text-gray-700 mb-3">
+          📦 Items ({items.length}) • {totalCount} pc
+        </p>
 
-  {items.length === 0 ? (
-    <p className="text-gray-400 text-sm italic py-4 text-center bg-gray-50 rounded-lg">
-      No items recorded
-    </p>
-  ) : (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {items.map((item, idx) => {
-        // Normalize: prefer the array, fall back to a singular legacy field if present
-        const images =
-          Array.isArray(item.imageUrls) && item.imageUrls.length > 0
-            ? item.imageUrls
-            : item.imageUrl
-            ? [item.imageUrl]
-            : [];
+        {items.length === 0 ? (
+          <p className="text-gray-400 text-sm italic py-4 text-center bg-gray-50 rounded-lg">
+            No items recorded
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {items.map((item, idx) => {
+              const images =
+                Array.isArray(item.imageUrls) && item.imageUrls.length > 0
+                  ? item.imageUrls
+                  : item.imageUrl
+                  ? [item.imageUrl]
+                  : [];
 
-        const gross = item.grossWeight || 0;
-        const stone = item.stoneWeight || 0;
-        const dust = item.dustWeight || 0;
-        const net = item.netWeight || 0;
+              const gross = item.grossWeight || 0;
+              const stone = item.stoneWeight || 0;
+              const dust = item.dustWeight || 0;
+              const net = item.netWeight || 0;
 
-        return (
-          <div
-            key={item.id || idx}
-            className="bg-gray-50 rounded-xl p-3 border border-gray-100 space-y-3"
-          >
-            {/* Header */}
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className="font-semibold text-gray-900 truncate">
-                  {item.name || 'Other'}
-                  {item.purity && (
-                    <span className="ml-1 text-xs text-gray-500 font-normal">
-                      ({item.purity})
-                    </span>
+              return (
+                <div
+                  key={item.id || idx}
+                  className="bg-gray-50 rounded-xl p-3 border border-gray-100 space-y-3"
+                >
+                  {/* Header */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900 truncate">
+                        {item.name || 'Other'}
+                        {item.purity && (
+                          <span className="ml-1 text-xs text-gray-500 font-normal">
+                            ({item.purity})
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Count: {item.count || 1}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Weights grid — Gross / Stone / Dust / Net */}
+                  <div className="grid grid-cols-4 gap-1.5 text-center">
+                    <div className="bg-white rounded-lg py-1.5 border border-gray-100">
+                      <p className="text-[10px] text-gray-400 leading-tight">Gross</p>
+                      <p className="text-xs font-semibold text-gray-800">
+                        {gross.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="bg-white rounded-lg py-1.5 border border-gray-100">
+                      <p className="text-[10px] text-gray-400 leading-tight">Stone</p>
+                      <p className="text-xs font-semibold text-gray-800">
+                        {stone.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="bg-white rounded-lg py-1.5 border border-gray-100">
+                      <p className="text-[10px] text-gray-400 leading-tight">Dust</p>
+                      <p className="text-xs font-semibold text-gray-800">
+                        {dust.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="bg-yellow-50 rounded-lg py-1.5 border border-yellow-200">
+                      <p className="text-[10px] text-yellow-700 leading-tight font-medium">
+                        Net
+                      </p>
+                      <p className="text-xs font-bold text-yellow-700">
+                        {net.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Photos strip */}
+                  {images.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {images.map((url, i) => (
+                        <button
+                          key={url || i}
+                          type="button"
+                          onClick={() => onPreviewImage(url)}
+                          className="relative w-16 h-16 rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white flex-shrink-0"
+                          title="Click to enlarge"
+                        >
+                          <Image
+                            src={url}
+                            alt={`${item.name || 'item'}-${i}`}
+                            fill
+                            sizes="64px"
+                            className="object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs text-gray-400 italic">
+                      <PhotoIcon className="w-4 h-4" />
+                      No photos
+                    </div>
                   )}
-                </p>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Count: {item.count || 1}
-                </p>
-              </div>
-            </div>
-
-            {/* Weights grid — Gross / Stone / Dust / Net */}
-            <div className="grid grid-cols-4 gap-1.5 text-center">
-              <div className="bg-white rounded-lg py-1.5 border border-gray-100">
-                <p className="text-[10px] text-gray-400 leading-tight">
-                  Gross
-                </p>
-                <p className="text-xs font-semibold text-gray-800">
-                  {gross.toFixed(2)}
-                </p>
-              </div>
-              <div className="bg-white rounded-lg py-1.5 border border-gray-100">
-                <p className="text-[10px] text-gray-400 leading-tight">
-                  Stone
-                </p>
-                <p className="text-xs font-semibold text-gray-800">
-                  {stone.toFixed(2)}
-                </p>
-              </div>
-              <div className="bg-white rounded-lg py-1.5 border border-gray-100">
-                <p className="text-[10px] text-gray-400 leading-tight">
-                  Dust
-                </p>
-                <p className="text-xs font-semibold text-gray-800">
-                  {dust.toFixed(2)}
-                </p>
-              </div>
-              <div className="bg-yellow-50 rounded-lg py-1.5 border border-yellow-200">
-                <p className="text-[10px] text-yellow-700 leading-tight font-medium">
-                  Net
-                </p>
-                <p className="text-xs font-bold text-yellow-700">
-                  {net.toFixed(2)}
-                </p>
-              </div>
-            </div>
-
-            {/* Photos strip */}
-            {images.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {images.map((url, i) => (
-                  <button
-                    key={url || i}
-                    type="button"
-                    onClick={() => onPreviewImage(url)}
-                    className="w-16 h-16 rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white flex-shrink-0"
-                    title="Click to enlarge"
-                  >
-                    <img
-                      src={url}
-                      alt={`${item.name || 'item'}-${i}`}
-                      className="w-full h-full object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2 text-xs text-gray-400 italic">
-                <PhotoIcon className="w-4 h-4" />
-                No photos
-              </div>
-            )}
+                </div>
+              );
+            })}
           </div>
-        );
-      })}
-    </div>
-  )}
+        )}
 
-  {/* Totals — now includes stone + dust */}
-  {items.length > 0 && (
-    <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
-      <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
-        <span className="text-xs text-gray-500">Gross</span>
-        <span className="font-semibold text-sm">
-          {totalGross.toFixed(2)}g
-        </span>
+        {/* Totals */}
+        {items.length > 0 && (
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
+              <span className="text-xs text-gray-500">Gross</span>
+              <span className="font-semibold text-sm">
+                {totalGross.toFixed(2)}g
+              </span>
+            </div>
+            <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
+              <span className="text-xs text-gray-500">Stone</span>
+              <span className="font-semibold text-sm">
+                {totalStone.toFixed(2)}g
+              </span>
+            </div>
+            <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
+              <span className="text-xs text-gray-500">Dust</span>
+              <span className="font-semibold text-sm">
+                {totalDust.toFixed(2)}g
+              </span>
+            </div>
+            <div className="bg-yellow-50 rounded-lg p-2.5 border border-yellow-200 flex justify-between items-center">
+              <span className="text-xs text-yellow-700 font-medium">Net</span>
+              <span className="font-bold text-sm text-yellow-700">
+                {totalNet.toFixed(2)}g
+              </span>
+            </div>
+          </div>
+        )}
       </div>
-      <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
-        <span className="text-xs text-gray-500">Stone</span>
-        <span className="font-semibold text-sm">
-          {totalStone.toFixed(2)}g
-        </span>
-      </div>
-      <div className="bg-gray-50 rounded-lg p-2.5 border border-gray-100 flex justify-between items-center">
-        <span className="text-xs text-gray-500">Dust</span>
-        <span className="font-semibold text-sm">
-          {totalDust.toFixed(2)}g
-        </span>
-      </div>
-      <div className="bg-yellow-50 rounded-lg p-2.5 border border-yellow-200 flex justify-between items-center">
-        <span className="text-xs text-yellow-700 font-medium">Net</span>
-        <span className="font-bold text-sm text-yellow-700">
-          {totalNet.toFixed(2)}g
-        </span>
-      </div>
-    </div>
-  )}
-</div>
 
       {/* Offers */}
       <div className="px-4 pb-3 flex flex-wrap gap-3 text-sm">

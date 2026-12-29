@@ -1,4 +1,3 @@
-// app/branch/layout.js
 'use client';
 
 import { useState, useEffect } from 'react';
@@ -36,37 +35,14 @@ const menuItems = [
   { name: 'Staff', href: '/branch/staff', icon: UsersIcon },
 ];
 
-export default function BranchLayout({ children }) {
-  const path = usePathname();
-  const router = useRouter();
-  // ✅ ADDED: loading state
-  const { user, loading, logout } = useAuth();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  useEffect(() => {
-    if (loading) return; // ✅ Don't redirect while still loading
-
-    if (!user) {
-      router.push('/branch-login');
-      return;
-    }
-    if (user.userType !== 'BRANCH_STAFF') {
-      router.push('/');
-    }
-  }, [user, loading, router]);
-
-  if (loading || !user || user.userType !== 'BRANCH_STAFF') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100">
-        <div className="text-gray-500">Checking access...</div>
-      </div>
-    );
-  }
-
-  const SidebarContent = () => (
+// Declared OUTSIDE BranchLayout so its identity is stable across renders.
+function SidebarContent({ path, user, onNavigate, onLogout }) {
+  return (
     <>
       <div className="px-6 py-5 border-b border-gray-800">
-        <h2 className="text-xl font-bold text-yellow-400">{user.branch?.name || 'Branch'}</h2>
+        <h2 className="text-xl font-bold text-yellow-400">
+          {user.branch?.name || 'Branch'}
+        </h2>
         <p className="text-xs text-gray-400 mt-1">{user.branch?.code}</p>
       </div>
       <nav className="flex-1 overflow-y-auto py-4">
@@ -76,7 +52,7 @@ export default function BranchLayout({ children }) {
             <Link
               key={item.name}
               href={item.href}
-              onClick={() => setSidebarOpen(false)}
+              onClick={onNavigate}
               className={`flex items-center gap-3 px-6 py-3 text-sm transition-colors ${
                 isActive
                   ? 'bg-yellow-500/10 text-yellow-400 border-r-4 border-yellow-400'
@@ -101,7 +77,7 @@ export default function BranchLayout({ children }) {
             </div>
           </div>
           <button
-            onClick={logout}
+            onClick={onLogout}
             className="text-gray-400 hover:text-red-400 transition p-2 rounded-lg hover:bg-gray-800"
             title="Logout"
           >
@@ -111,27 +87,75 @@ export default function BranchLayout({ children }) {
       </div>
     </>
   );
+}
+
+export default function BranchLayout({ children }) {
+  const path = usePathname();
+  const router = useRouter();
+  const { user, loading, logout } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (loading) return; // Don't redirect while still loading
+
+    if (!user) {
+      router.push('/branch-login');
+      return;
+    }
+    if (user.userType !== 'BRANCH_STAFF') {
+      router.push('/');
+    }
+  }, [user, loading, router]);
+
+  if (loading || !user || user.userType !== 'BRANCH_STAFF') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100">
+        <div className="text-gray-500">Checking access...</div>
+      </div>
+    );
+  }
+
+  const handleNavigate = () => setSidebarOpen(false);
+
+  const handleLogout = async () => {
+    if (!confirm('Sign out of the branch panel?')) return;
+    await logout('/branch-login');
+  };
 
   return (
     <div className="min-h-screen bg-gray-100 flex">
       <aside className="hidden md:flex md:flex-col w-64 bg-gray-900 fixed h-screen z-30">
-        <SidebarContent />
+        <SidebarContent
+          path={path}
+          user={user}
+          onNavigate={handleNavigate}
+          onLogout={handleLogout}
+        />
       </aside>
 
       <AnimatePresence>
         {sidebarOpen && (
           <>
             <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               onClick={() => setSidebarOpen(false)}
               className="fixed inset-0 bg-black/60 z-40 md:hidden"
             />
             <motion.aside
-              initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
               transition={{ type: 'spring', damping: 25 }}
               className="fixed top-0 left-0 h-full w-64 bg-gray-900 flex flex-col z-50 md:hidden"
             >
-              <SidebarContent />
+              <SidebarContent
+                path={path}
+                user={user}
+                onNavigate={handleNavigate}
+                onLogout={handleLogout}
+              />
             </motion.aside>
           </>
         )}
@@ -139,10 +163,15 @@ export default function BranchLayout({ children }) {
 
       <div className="flex-1 md:ml-64">
         <div className="md:hidden bg-gray-900 text-white px-4 py-3 flex items-center justify-between sticky top-0 z-20">
-          <button onClick={() => setSidebarOpen(true)} className="p-2 -ml-2 rounded-lg hover:bg-gray-800">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 -ml-2 rounded-lg hover:bg-gray-800"
+          >
             <Bars3Icon className="w-6 h-6" />
           </button>
-          <h1 className="font-bold text-yellow-400">{user.branch?.name || 'Branch'}</h1>
+          <h1 className="font-bold text-yellow-400">
+            {user.branch?.name || 'Branch'}
+          </h1>
           <div className="w-6" />
         </div>
         <main className="p-4 md:p-6">{children}</main>

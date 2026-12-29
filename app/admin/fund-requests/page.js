@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -19,24 +19,47 @@ export default function AdminFundRequests() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('PENDING');
   const [selected, setSelected] = useState(null);
-  const [action, setAction] = useState('');       // 'approve' | 'reject'
+  const [action, setAction] = useState(''); // 'approve' | 'reject'
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
-      const url = filter === 'ALL'
-        ? '/api/admin/fund-requests'
-        : `/api/admin/fund-requests?status=${filter}`;
+      const url =
+        filter === 'ALL'
+          ? '/api/admin/fund-requests'
+          : `/api/admin/fund-requests?status=${filter}`;
       const res = await fetch(url);
       const data = await res.json();
       if (data.success) setRequests(data.requests);
     } finally {
       setLoading(false);
     }
-  };
+  }, [filter]);
 
-  useEffect(() => { load(); }, [filter]);
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadRequests = async () => {
+      try {
+        const url =
+          filter === 'ALL'
+            ? '/api/admin/fund-requests'
+            : `/api/admin/fund-requests?status=${filter}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!cancelled && data.success) setRequests(data.requests);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadRequests();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filter]);
 
   const openReview = (request, act) => {
     setSelected(request);
@@ -65,7 +88,9 @@ export default function AdminFundRequests() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      toast.success(action === 'approve' ? '✅ Fund approved & credited!' : '❌ Request rejected');
+      toast.success(
+        action === 'approve' ? '✅ Fund approved & credited!' : '❌ Request rejected'
+      );
       closeModal();
       load();
     } catch (err) {
@@ -82,7 +107,11 @@ export default function AdminFundRequests() {
   };
 
   if (loading) {
-    return <div className="flex items-center justify-center h-64"><div className="w-10 h-10 border-4 border-yellow-500 border-t-transparent rounded-full animate-spin" /></div>;
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-10 h-10 border-4 border-yellow-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
   }
 
   const pendingAmount = requests
@@ -149,10 +178,14 @@ export default function AdminFundRequests() {
                 <div className="flex flex-wrap justify-between items-start gap-4">
                   <div className="flex-1 min-w-[240px]">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-xs px-2.5 py-1 rounded-full inline-flex items-center gap-1 font-medium ${cfg.color}`}>
+                      <span
+                        className={`text-xs px-2.5 py-1 rounded-full inline-flex items-center gap-1 font-medium ${cfg.color}`}
+                      >
                         <Icon className="w-3 h-3" /> {cfg.label}
                       </span>
-                      <span className="font-mono text-xs text-gray-400">#{r.id.slice(-8)}</span>
+                      <span className="font-mono text-xs text-gray-400">
+                        #{r.id.slice(-8)}
+                      </span>
                     </div>
                     <p className="text-lg font-bold text-gray-900">₹{r.amount.toFixed(2)}</p>
                     <p className="text-sm font-medium text-gray-700 mt-1">{r.purpose}</p>
@@ -215,7 +248,11 @@ export default function AdminFundRequests() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center mb-4">
-                <h2 className={`text-xl font-bold ${action === 'approve' ? 'text-green-600' : 'text-red-600'}`}>
+                <h2
+                  className={`text-xl font-bold ${
+                    action === 'approve' ? 'text-green-600' : 'text-red-600'
+                  }`}
+                >
                   {action === 'approve' ? '✅ Approve Fund' : '❌ Reject Fund'}
                 </h2>
                 <button onClick={closeModal} className="text-gray-400 hover:text-gray-600">
@@ -227,14 +264,17 @@ export default function AdminFundRequests() {
                 <p className="text-sm text-gray-500">Branch</p>
                 <p className="font-medium">{selected.branch?.name}</p>
                 <p className="text-sm text-gray-500 mt-3">Amount</p>
-                <p className="text-2xl font-bold text-gray-900">₹{selected.amount.toFixed(2)}</p>
+                <p className="text-2xl font-bold text-gray-900">
+                  ₹{selected.amount.toFixed(2)}
+                </p>
                 <p className="text-sm text-gray-500 mt-3">Purpose</p>
                 <p className="font-medium text-sm">{selected.purpose}</p>
               </div>
 
               {action === 'approve' && (
                 <div className="bg-green-50 border border-green-200 rounded-xl p-3 mb-4 text-xs text-green-800">
-                  ✅ This will <strong>credit ₹{selected.amount.toFixed(2)}</strong> to {selected.branch?.name}'s cash balance immediately.
+                  ✅ This will <strong>credit ₹{selected.amount.toFixed(2)}</strong> to{' '}
+                  {selected.branch?.name}&apos;s cash balance immediately.
                 </div>
               )}
 
@@ -245,21 +285,28 @@ export default function AdminFundRequests() {
                 <textarea
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder={action === 'approve' ? 'e.g. Approved by HO' : 'Reason for rejection'}
+                  placeholder={
+                    action === 'approve' ? 'e.g. Approved by HO' : 'Reason for rejection'
+                  }
                   rows={3}
                   className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none resize-none"
                 />
               </div>
 
               <div className="flex gap-3">
-                <button onClick={closeModal} className="flex-1 bg-gray-100 py-3 rounded-xl font-medium hover:bg-gray-200">
+                <button
+                  onClick={closeModal}
+                  className="flex-1 bg-gray-100 py-3 rounded-xl font-medium hover:bg-gray-200"
+                >
                   Cancel
                 </button>
                 <button
                   onClick={handleSubmit}
                   disabled={submitting}
                   className={`flex-1 text-white font-bold py-3 rounded-xl shadow-md disabled:opacity-50 ${
-                    action === 'approve' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-500 hover:bg-red-600'
+                    action === 'approve'
+                      ? 'bg-green-600 hover:bg-green-700'
+                      : 'bg-red-500 hover:bg-red-600'
                   }`}
                 >
                   {submitting

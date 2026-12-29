@@ -1,7 +1,7 @@
-// app/branch/direct-purchase/cancelled/page.js
 'use client';
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '../../../context/AuthContext';
@@ -17,16 +17,15 @@ import {
   BuildingStorefrontIcon,
   CheckCircleIcon,
   ClockIcon,
-  CurrencyRupeeIcon,
 } from '@heroicons/react/24/outline';
 import ImagePreview from '../../../components/ImagePreview';
 
 const STAGE_STEPS = [
-  { key: 'created', label: 'Order Created', icon: CheckCircleIcon },
-  { key: 'preEstimation', label: 'Pre-Estimation Recorded', icon: CheckCircleIcon },
-  { key: 'estimateAgreement', label: 'Estimate Agreement Signed', icon: DocumentTextIcon },
-  { key: 'postEstimation', label: 'Post-Estimation Done', icon: CheckCircleIcon },
-  { key: 'purchaseAgreement', label: 'Final Agreement Signed', icon: DocumentTextIcon },
+  { key: 'created', label: 'Order Created' },
+  { key: 'preEstimation', label: 'Pre-Estimation Recorded' },
+  { key: 'estimateAgreement', label: 'Estimate Agreement Signed' },
+  { key: 'postEstimation', label: 'Post-Estimation Done' },
+  { key: 'purchaseAgreement', label: 'Final Agreement Signed' },
 ];
 
 export default function CancelledOrdersPage() {
@@ -38,13 +37,27 @@ export default function CancelledOrdersPage() {
 
   useEffect(() => {
     if (!user?.branchId) return;
-    fetch(`/api/branch/reports/direct-purchases?branchId=${user.branchId}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setOrders(d.cancelledOrders || []);
-      })
-      .catch(() => toast.error('Failed to load'))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    const loadOrders = async () => {
+      try {
+        const r = await fetch(
+          `/api/branch/reports/direct-purchases?branchId=${user.branchId}`
+        );
+        const d = await r.json();
+        if (!cancelled && d.success) setOrders(d.cancelledOrders || []);
+      } catch {
+        if (!cancelled) toast.error('Failed to load');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadOrders();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const toggle = (id) =>
@@ -93,7 +106,8 @@ export default function CancelledOrdersPage() {
           <XCircleIcon className="w-7 h-7 text-red-600" /> Cancelled Orders
         </h1>
         <p className="text-gray-500 mt-1">
-          {orders.length} cancelled direct purchase{orders.length !== 1 ? 's' : ''}
+          {orders.length} cancelled direct purchase
+          {orders.length !== 1 ? 's' : ''}
         </p>
       </div>
 
@@ -135,17 +149,21 @@ export default function CancelledOrdersPage() {
                       <p className="text-xs text-gray-500 truncate">
                         {o.customer?.phone}
                         {o.cancelledAt &&
-                          ` • Cancelled ${new Date(o.cancelledAt).toLocaleDateString()}`}
+                          ` • Cancelled ${new Date(
+                            o.cancelledAt
+                          ).toLocaleDateString()}`}
                       </p>
                       {o.cancelReason && (
                         <p className="text-xs text-red-700 mt-1 italic">
-                          "{o.cancelReason}"
+                          &ldquo;{o.cancelReason}&rdquo;
                         </p>
                       )}
                     </div>
                     <div className="flex items-center gap-3 flex-shrink-0">
                       <div className="text-right">
-                        <p className="text-xs text-gray-500">{itemCount} items</p>
+                        <p className="text-xs text-gray-500">
+                          {itemCount} items
+                        </p>
                         {o.finalPrice > 0 && (
                           <p className="text-sm font-bold text-gray-700">
                             ₹{o.finalPrice.toFixed(2)}
@@ -177,9 +195,8 @@ export default function CancelledOrdersPage() {
                             Pipeline — stages completed before cancellation
                           </p>
                           <div className="space-y-2">
-                            {STAGE_STEPS.map((step, idx) => {
+                            {STAGE_STEPS.map((step) => {
                               const done = progress[step.key];
-                              const isLast = idx === STAGE_STEPS.length - 1;
                               return (
                                 <div
                                   key={step.key}
@@ -281,13 +298,15 @@ export default function CancelledOrdersPage() {
                                         img && setPreviewImage(img)
                                       }
                                       disabled={!img}
-                                      className="w-14 h-14 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center flex-shrink-0 disabled:cursor-default"
+                                      className="relative w-14 h-14 rounded-lg overflow-hidden bg-gray-100 flex items-center justify-center flex-shrink-0 disabled:cursor-default"
                                     >
                                       {img ? (
-                                        <img
+                                        <Image
                                           src={img}
-                                          alt={it.name}
-                                          className="w-full h-full object-cover"
+                                          alt={it.name || 'item'}
+                                          fill
+                                          sizes="56px"
+                                          className="object-cover"
                                         />
                                       ) : (
                                         <PhotoIcon className="w-6 h-6 text-gray-300" />

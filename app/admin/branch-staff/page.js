@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -39,8 +39,8 @@ export default function AdminBranchStaffPage() {
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState({});
 
-  // ---- Fetch ----
-  const fetchStaff = async () => {
+  // ---- Fetch staff (async, state updates happen after await) ----
+  const fetchStaff = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/branch-staff');
       const data = await res.json();
@@ -52,21 +52,54 @@ export default function AdminBranchStaffPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchBranches = async () => {
+  // ---- Fetch branches (optional data, errors ignored) ----
+  const fetchBranches = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/branches');
       const data = await res.json();
       if (data.success) setBranches(data.branches);
-    } catch (err) {
+    } catch {
       /* ignore */
     }
-  };
+  }, []);
 
+  // ---- Initial load ----
   useEffect(() => {
-    fetchStaff();
-    fetchBranches();
+    let cancelled = false;
+
+    const loadInitialData = async () => {
+      // Fetch branches
+      try {
+        const res = await fetch('/api/admin/branches');
+        const data = await res.json();
+        if (!cancelled && data.success) setBranches(data.branches);
+      } catch {
+        /* ignore */
+      }
+
+      // Fetch staff
+      try {
+        const res = await fetch('/api/admin/branch-staff');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to fetch staff');
+        if (!cancelled) setStaff(data.staff);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+          toast.error(err.message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ---- Filter ----

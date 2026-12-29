@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -20,21 +21,42 @@ export default function BranchAgents() {
   const [loading, setLoading] = useState(true);
   const [editingAgent, setEditingAgent] = useState(null);
 
-  const load = async () => {
+  // Reusable loader (not called from the effect — see below)
+  const load = useCallback(async () => {
     if (!user?.branchId) return;
     try {
       const res = await fetch(`/api/branch/agents?branchId=${user.branchId}`);
       const data = await res.json();
       if (data.success) setAgents(data.agents || []);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load agents');
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
+  // ---- Initial load ----
   useEffect(() => {
-    load();
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadAgents = async () => {
+      try {
+        const res = await fetch(`/api/branch/agents?branchId=${user.branchId}`);
+        const data = await res.json();
+        if (!cancelled && data.success) setAgents(data.agents || []);
+      } catch {
+        if (!cancelled) toast.error('Failed to load agents');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadAgents();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const handleSaved = (updated) => {
@@ -92,13 +114,17 @@ export default function BranchAgents() {
               <div className="flex items-center gap-3">
                 {/* Avatar */}
                 {a.profilePhoto ? (
-                  <img
-                    src={a.profilePhoto}
-                    alt={a.name}
-                    className="w-12 h-12 rounded-full object-cover border-2 border-yellow-200"
-                  />
+                  <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-yellow-200 flex-shrink-0">
+                    <Image
+                      src={a.profilePhoto}
+                      alt={a.name || 'agent'}
+                      fill
+                      sizes="48px"
+                      className="object-cover"
+                    />
+                  </div>
                 ) : (
-                  <div className="w-12 h-12 rounded-full bg-yellow-100 text-yellow-700 flex items-center justify-center font-bold text-lg">
+                  <div className="w-12 h-12 rounded-full bg-yellow-100 text-yellow-700 flex items-center justify-center font-bold text-lg flex-shrink-0">
                     {a.name?.charAt(0).toUpperCase()}
                   </div>
                 )}
@@ -120,8 +146,9 @@ export default function BranchAgents() {
         </div>
       )}
 
-      {/* Edit modal */}
+      {/* Edit modal — keyed by agent id so form state resets on open */}
       <EditAgentModal
+        key={editingAgent?.id || 'no-agent'}
         agent={editingAgent}
         onClose={() => setEditingAgent(null)}
         onSaved={handleSaved}
@@ -134,24 +161,24 @@ export default function BranchAgents() {
 // Edit Agent Modal
 // ============================================
 function EditAgentModal({ agent, onClose, onSaved }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [photo, setPhoto] = useState(null); // URL string | null
-  const [photoFile, setPhotoFile] = useState(null); // File | null
-  const [photoPreview, setPhotoPreview] = useState(null); // data URL | URL
+  // Initialize directly from the prop — no hydrate effect needed.
+  const [name, setName] = useState(agent?.name || '');
+  const [phone, setPhone] = useState(agent?.phone || '');
+  const [photo, setPhoto] = useState(agent?.profilePhoto || null);
+  const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreview, setPhotoPreview] = useState(agent?.profilePhoto || null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
 
-  // Hydrate when the agent prop changes
+  // Clean up any object URL we created for local preview
   useEffect(() => {
-    if (!agent) return;
-    setName(agent.name || '');
-    setPhone(agent.phone || '');
-    setPhoto(agent.profilePhoto || null);
-    setPhotoFile(null);
-    setPhotoPreview(agent.profilePhoto || null);
-  }, [agent]);
+    return () => {
+      if (photoFile && photoPreview?.startsWith('blob:')) {
+        URL.revokeObjectURL(photoPreview);
+      }
+    };
+  }, [photoFile, photoPreview]);
 
   if (!agent) return null;
 
@@ -167,12 +194,12 @@ function EditAgentModal({ agent, onClose, onSaved }) {
       return;
     }
     setPhotoFile(file);
-    // Local preview via object URL — cleaned up on unmount or replace
     const url = URL.createObjectURL(file);
     setPhotoPreview(url);
   };
 
   const handleRemovePhoto = () => {
+    if (photoPreview?.startsWith('blob:')) URL.revokeObjectURL(photoPreview);
     setPhoto(null);
     setPhotoFile(null);
     setPhotoPreview(null);
@@ -180,7 +207,7 @@ function EditAgentModal({ agent, onClose, onSaved }) {
   };
 
   const uploadPhotoIfAny = async () => {
-    if (!photoFile) return photo; // nothing new to upload — return existing
+    if (!photoFile) return photo;
     setUploading(true);
     try {
       const formData = new FormData();
@@ -216,13 +243,11 @@ function EditAgentModal({ agent, onClose, onSaved }) {
 
     setSaving(true);
     try {
-      // 1) Upload new photo if there is one
       let finalPhoto = photo;
       if (photoFile) {
         finalPhoto = await uploadPhotoIfAny();
       }
 
-      // 2) Persist the profile
       const res = await fetch(`/api/branch/agents/${agent.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -280,13 +305,19 @@ function EditAgentModal({ agent, onClose, onSaved }) {
           <div className="flex-1 overflow-y-auto p-6 space-y-5">
             {/* Photo picker */}
             <div className="flex items-center gap-4">
-              <div className="relative">
+              <div className="relative flex-shrink-0">
                 {photoPreview ? (
-                  <img
-                    src={photoPreview}
-                    alt="Preview"
-                    className="w-20 h-20 rounded-full object-cover border-2 border-yellow-200"
-                  />
+                  <div className="relative w-20 h-20 rounded-full overflow-hidden border-2 border-yellow-200">
+                    {/* Local blob previews use unoptimized; remote Cloudinary URLs can be optimized */}
+                    <Image
+                      src={photoPreview}
+                      alt="Preview"
+                      fill
+                      sizes="80px"
+                      unoptimized={photoPreview.startsWith('blob:')}
+                      className="object-cover"
+                    />
+                  </div>
                 ) : (
                   <div className="w-20 h-20 rounded-full bg-yellow-100 text-yellow-700 flex items-center justify-center font-bold text-2xl border-2 border-yellow-200">
                     {name?.charAt(0).toUpperCase() || '?'}

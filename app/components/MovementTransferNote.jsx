@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef } from 'react';
+import Image from 'next/image';
 
 const num = (v, fallback = 0) => {
   const n = Number(v);
@@ -98,7 +99,7 @@ const MovementHandoverSheet = forwardRef(function MovementHandoverSheet(
     minute: '2-digit',
   });
 
-  const sheetNo = `GC/HO/${(fromBranch?.code || 'HO')}/${movement.id
+  const sheetNo = `GC/HO/${fromBranch?.code || 'HO'}/${movement.id
     .slice(-6)
     .toUpperCase()}`;
 
@@ -117,16 +118,14 @@ const MovementHandoverSheet = forwardRef(function MovementHandoverSheet(
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <img
+          <Image
             src="/images/gcentro_logo.png"
             alt="Gold Centro"
-            crossOrigin="anonymous"
-            style={{
-              width: '56px',
-              height: '56px',
-              objectFit: 'contain',
-              flexShrink: 0,
-            }}
+            width={56}
+            height={56}
+            priority
+            unoptimized
+            style={{ objectFit: 'contain', flexShrink: 0 }}
           />
           <div>
             <h1 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>
@@ -378,13 +377,13 @@ const MovementHandoverSheet = forwardRef(function MovementHandoverSheet(
                     </td>
                     <td style={{ ...S.td, textAlign: 'center' }}>
                       {img ? (
-                        <img
+                        <Image
                           src={img}
                           alt=""
-                          crossOrigin="anonymous"
+                          width={44}
+                          height={44}
+                          unoptimized
                           style={{
-                            width: '44px',
-                            height: '44px',
                             objectFit: 'cover',
                             display: 'inline-block',
                           }}

@@ -1,7 +1,6 @@
-// app/branch/fund-requests/page.js
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -22,18 +21,48 @@ export default function BranchFundRequests() {
   const [form, setForm] = useState({ amount: '', purpose: '', description: '' });
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  // Reusable loader — used after submitting a new request.
+  // Not called directly from the initial-load effect (see below).
+  const load = useCallback(async () => {
     if (!user?.branchId) return;
     try {
-      const res = await fetch(`/api/branch/fund-requests?branchId=${user.branchId}`);
+      const res = await fetch(
+        `/api/branch/fund-requests?branchId=${user.branchId}`
+      );
       const data = await res.json();
       if (data.success) setRequests(data.requests);
+    } catch {
+      /* ignore */
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
-  useEffect(() => { load(); }, [user]);
+  // ---- Initial load ----
+  useEffect(() => {
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadRequests = async () => {
+      try {
+        const res = await fetch(
+          `/api/branch/fund-requests?branchId=${user.branchId}`
+        );
+        const data = await res.json();
+        if (!cancelled && data.success) setRequests(data.requests);
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadRequests();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -68,20 +97,20 @@ export default function BranchFundRequests() {
   };
 
   const statusConfig = {
-    PENDING: { 
-      style: 'bg-amber-50 text-amber-700 border-amber-200', 
-      icon: ClockIcon, 
-      label: 'Pending' 
+    PENDING: {
+      style: 'bg-amber-50 text-amber-700 border-amber-200',
+      icon: ClockIcon,
+      label: 'Pending',
     },
-    APPROVED: { 
-      style: 'bg-emerald-50 text-emerald-700 border-emerald-200', 
-      icon: CheckCircleIcon, 
-      label: 'Approved' 
+    APPROVED: {
+      style: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: CheckCircleIcon,
+      label: 'Approved',
     },
-    REJECTED: { 
-      style: 'bg-red-50 text-red-700 border-red-200', 
-      icon: XCircleIcon, 
-      label: 'Rejected' 
+    REJECTED: {
+      style: 'bg-red-50 text-red-700 border-red-200',
+      icon: XCircleIcon,
+      label: 'Rejected',
     },
   };
 
@@ -142,7 +171,9 @@ export default function BranchFundRequests() {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center">
           <BanknotesIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
           <p className="text-slate-500 font-medium">No fund requests yet.</p>
-          <p className="text-sm text-slate-400 mt-1">Click "New Request" to raise one.</p>
+          <p className="text-sm text-slate-400 mt-1">
+            Click &quot;New Request&quot; to raise one.
+          </p>
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden divide-y divide-slate-100">
@@ -150,41 +181,54 @@ export default function BranchFundRequests() {
             const cfg = statusConfig[r.status];
             const Icon = cfg.icon;
             return (
-              <motion.div 
-                key={r.id} 
-                initial={{ opacity: 0 }} 
-                animate={{ opacity: 1 }} 
+              <motion.div
+                key={r.id}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
                 className="px-6 py-5 hover:bg-slate-50/80 transition-colors"
               >
                 <div className="flex flex-wrap justify-between items-start gap-3">
                   <div className="flex-1 min-w-[240px]">
-                    
                     {/* Status & ID */}
                     <div className="flex items-center gap-3 mb-2">
-                      <span className={`text-[11px] px-2.5 py-1 rounded-md border font-semibold tracking-wide inline-flex items-center gap-1.5 ${cfg.style}`}>
-                        <Icon className="w-3.5 h-3.5" /> {cfg.label.toUpperCase()}
+                      <span
+                        className={`text-[11px] px-2.5 py-1 rounded-md border font-semibold tracking-wide inline-flex items-center gap-1.5 ${cfg.style}`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />{' '}
+                        {cfg.label.toUpperCase()}
                       </span>
-                      <span className="font-mono text-xs text-slate-400">#{r.id.slice(-8).toUpperCase()}</span>
+                      <span className="font-mono text-xs text-slate-400">
+                        #{r.id.slice(-8).toUpperCase()}
+                      </span>
                     </div>
 
                     {/* Amount & Purpose */}
-                    <p className="text-xl font-bold text-slate-900">₹{r.amount.toFixed(2)}</p>
-                    <p className="text-sm font-medium text-slate-700 mt-1">{r.purpose}</p>
-                    
+                    <p className="text-xl font-bold text-slate-900">
+                      ₹{r.amount.toFixed(2)}
+                    </p>
+                    <p className="text-sm font-medium text-slate-700 mt-1">
+                      {r.purpose}
+                    </p>
+
                     {/* Description */}
                     {r.description && (
-                      <p className="text-sm text-slate-500 mt-1">{r.description}</p>
+                      <p className="text-sm text-slate-500 mt-1">
+                        {r.description}
+                      </p>
                     )}
-                    
+
                     {/* Dates & Notes */}
                     <p className="text-[11px] uppercase tracking-wide text-slate-400 mt-2">
                       Requested {new Date(r.createdAt).toLocaleString('en-GB')}
                     </p>
-                    
+
                     {r.reviewNote && (
                       <div className="mt-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 inline-block">
                         <p className="text-xs text-slate-700">
-                          <span className="font-semibold text-slate-900">Admin Note:</span> {r.reviewNote}
+                          <span className="font-semibold text-slate-900">
+                            Admin Note:
+                          </span>{' '}
+                          {r.reviewNote}
                         </p>
                       </div>
                     )}
@@ -215,8 +259,13 @@ export default function BranchFundRequests() {
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-                <h2 className="text-lg font-bold text-slate-900">New Fund Request</h2>
-                <button onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-slate-700 bg-white hover:bg-slate-100 p-2 rounded-lg border border-slate-200 transition-colors">
+                <h2 className="text-lg font-bold text-slate-900">
+                  New Fund Request
+                </h2>
+                <button
+                  onClick={() => setModalOpen(false)}
+                  className="text-slate-400 hover:text-slate-700 bg-white hover:bg-slate-100 p-2 rounded-lg border border-slate-200 transition-colors"
+                >
                   <XMarkIcon className="w-5 h-5" />
                 </button>
               </div>
@@ -230,7 +279,9 @@ export default function BranchFundRequests() {
                     type="number"
                     step="0.01"
                     value={form.amount}
-                    onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, amount: e.target.value })
+                    }
                     placeholder="e.g. 50000"
                     required
                     className="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 outline-none transition-all"
@@ -243,13 +294,17 @@ export default function BranchFundRequests() {
                   </label>
                   <select
                     value={form.purpose}
-                    onChange={(e) => setForm({ ...form, purpose: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, purpose: e.target.value })
+                    }
                     required
                     className="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 outline-none transition-all bg-white"
                   >
                     <option value="">Select purpose</option>
                     <option value="Gold purchase">Gold purchase</option>
-                    <option value="Petty cash replenishment">Petty cash replenishment</option>
+                    <option value="Petty cash replenishment">
+                      Petty cash replenishment
+                    </option>
                     <option value="Salary / wages">Salary / wages</option>
                     <option value="Branch expenses">Branch expenses</option>
                     <option value="Emergency">Emergency</option>
@@ -263,7 +318,9 @@ export default function BranchFundRequests() {
                   </label>
                   <textarea
                     value={form.description}
-                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                    onChange={(e) =>
+                      setForm({ ...form, description: e.target.value })
+                    }
                     placeholder="Add more context..."
                     rows={3}
                     className="w-full border border-slate-300 rounded-lg px-4 py-2.5 text-sm focus:ring-2 focus:ring-slate-900 outline-none transition-all resize-none"

@@ -1,7 +1,7 @@
-// D:\gold-centro\app\branch\deposits\page.js
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -51,7 +51,7 @@ export default function BranchDeposits() {
 
   const [previewImage, setPreviewImage] = useState(null);
 
-  // ---------- Loaders ----------
+  // ---------- Loaders (reused after actions / pagination) ----------
   const loadPending = useCallback(async () => {
     if (!user?.branchId) return;
     setPendingLoading(true);
@@ -66,7 +66,7 @@ export default function BranchDeposits() {
     } finally {
       setPendingLoading(false);
     }
-  }, [user?.branchId]);
+  }, [user]);
 
   const loadHistory = useCallback(
     async (page = 1) => {
@@ -93,13 +93,59 @@ export default function BranchDeposits() {
         setHistoryLoading(false);
       }
     },
-    [user?.branchId]
+    [user]
   );
 
+  // ---------- Initial load ----------
   useEffect(() => {
-    loadPending();
-    loadHistory(1);
-  }, [loadPending, loadHistory]);
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadInitial = async () => {
+      // Pending
+      setPendingLoading(true);
+      try {
+        const res = await fetch(
+          `/api/branch/pending-deposits?branchId=${user.branchId}`
+        );
+        const data = await res.json();
+        if (!cancelled && data.success) setPending(data.custody || []);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (!cancelled) setPendingLoading(false);
+      }
+
+      // History page 1
+      setHistoryLoading(true);
+      try {
+        const res = await fetch(
+          `/api/branch/deposits?branchId=${user.branchId}&page=1&limit=${PAGE_SIZE}`
+        );
+        const data = await res.json();
+        if (!cancelled && data.success) {
+          setHistory(data.deposits || []);
+          const p = data.pagination || {};
+          setHistoryPage(p.page || 1);
+          setHistoryTotal(p.total ?? (data.deposits?.length || 0));
+          setHistoryTotalPages(p.totalPages || 1);
+        } else if (!cancelled) {
+          toast.error(data.error || 'Failed to load deposits');
+        }
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) toast.error('Failed to load deposits');
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    };
+
+    loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   const goToPage = (page) => {
     if (page < 1 || page > historyTotalPages || page === historyPage) return;
@@ -253,7 +299,7 @@ export default function BranchDeposits() {
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-12">
       <Toaster position="top-center" />
-      
+
       <div>
         <h1 className="text-2xl font-semibold text-slate-900 tracking-tight flex items-center gap-2">
           <ArrowDownTrayIcon className="w-7 h-7 text-slate-400" /> Agent Deposits
@@ -266,14 +312,19 @@ export default function BranchDeposits() {
       {/* Pending */}
       <div>
         <h2 className="text-base font-semibold text-slate-900 mb-4 flex items-center gap-2">
-          Pending Approval <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full">{pending.length}</span>
+          Pending Approval{' '}
+          <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full">
+            {pending.length}
+          </span>
         </h2>
-        
+
         {pending.length === 0 ? (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center text-slate-500">
             <CheckCircleIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
             <p className="font-medium text-slate-700">All clear</p>
-            <p className="text-sm text-slate-500 mt-1">No pending deposits at this time.</p>
+            <p className="text-sm text-slate-500 mt-1">
+              No pending deposits at this time.
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -289,31 +340,38 @@ export default function BranchDeposits() {
                     {entry.agent.name?.charAt(0).toUpperCase()}
                   </div>
                   <div>
-                    <p className="font-semibold text-slate-900 text-sm">{entry.agent.name}</p>
+                    <p className="font-semibold text-slate-900 text-sm">
+                      {entry.agent.name}
+                    </p>
                     <p className="text-xs text-slate-500">{entry.agent.phone}</p>
                   </div>
                 </div>
-                
+
                 <div className="mt-4 space-y-2 text-sm flex-1">
                   {Object.entries(entry.totalByPurity).map(([p, w]) => (
                     <div key={p} className="flex justify-between">
                       <span className="text-slate-500">{p} Gold</span>
-                      <span className="font-medium text-slate-700">{w.toFixed(3)}g</span>
+                      <span className="font-medium text-slate-700">
+                        {w.toFixed(3)}g
+                      </span>
                     </div>
                   ))}
                   <div className="flex justify-between pt-3 mt-2 border-t border-slate-100">
-                    <span className="text-slate-900 font-semibold">Total Weight</span>
+                    <span className="text-slate-900 font-semibold">
+                      Total Weight
+                    </span>
                     <span className="font-bold text-slate-900">
                       {entry.totalWeight.toFixed(3)}g
                     </span>
                   </div>
                 </div>
-                
+
                 <button
                   onClick={() => openReceive(entry)}
                   className="mt-5 w-full bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium py-2.5 rounded-lg shadow-sm transition-colors flex items-center justify-center gap-2"
                 >
-                  Receive {entry.orders.length} Order{entry.orders.length !== 1 ? 's' : ''}
+                  Receive {entry.orders.length} Order
+                  {entry.orders.length !== 1 ? 's' : ''}
                 </button>
               </motion.div>
             ))}
@@ -325,7 +383,10 @@ export default function BranchDeposits() {
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            Deposit History <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full">{historyTotal} total</span>
+            Deposit History{' '}
+            <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full">
+              {historyTotal} total
+            </span>
           </h2>
           {historyTotalPages > 1 && (
             <span className="text-xs text-slate-500">
@@ -340,7 +401,9 @@ export default function BranchDeposits() {
               <div className="w-6 h-6 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
             </div>
           ) : history.length === 0 ? (
-            <p className="p-8 text-center text-slate-500">No deposits recorded yet.</p>
+            <p className="p-8 text-center text-slate-500">
+              No deposits recorded yet.
+            </p>
           ) : (
             <div className="divide-y divide-slate-100">
               {history.map((d) => (
@@ -361,7 +424,8 @@ export default function BranchDeposits() {
                         {d.agent?.name || 'Unknown agent'}
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {new Date(d.depositedAt).toLocaleString('en-GB')} • {d.orderIds?.length || 0} order(s)
+                        {new Date(d.depositedAt).toLocaleString('en-GB')} •{' '}
+                        {d.orderIds?.length || 0} order(s)
                       </p>
                     </div>
                   </div>
@@ -370,7 +434,9 @@ export default function BranchDeposits() {
                       <p className="font-bold text-slate-900">
                         {d.weight.toFixed(3)}g
                       </p>
-                      <p className="text-[11px] text-slate-500 font-medium">{d.purity}</p>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        {d.purity}
+                      </p>
                     </div>
                     <ChevronRightIcon className="w-5 h-5 text-slate-300 group-hover:text-slate-600 transition-colors" />
                   </div>
@@ -501,11 +567,15 @@ export default function BranchDeposits() {
                             </span>
                           </div>
                           <p className="text-xs text-slate-500 mt-1 truncate">
-                            {o.customer?.name} • {new Date(o.createdAt).toLocaleString('en-GB')}
+                            {o.customer?.name} •{' '}
+                            {new Date(o.createdAt).toLocaleString('en-GB')}
                             {o.finalPrice != null && (
                               <>
-                                {' '}•{' '}
-                                <span className="font-semibold text-slate-700">₹{o.finalPrice.toFixed(2)}</span>
+                                {' '}
+                                •{' '}
+                                <span className="font-semibold text-slate-700">
+                                  ₹{o.finalPrice.toFixed(2)}
+                                </span>
                               </>
                             )}
                           </p>
@@ -517,7 +587,11 @@ export default function BranchDeposits() {
                           className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition-colors border border-transparent hover:border-slate-200"
                         >
                           {itemCount} item{itemCount !== 1 ? 's' : ''}
-                          {isOpen ? <ChevronUpIcon className="w-3.5 h-3.5" /> : <ChevronDownIcon className="w-3.5 h-3.5" />}
+                          {isOpen ? (
+                            <ChevronUpIcon className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDownIcon className="w-3.5 h-3.5" />
+                          )}
                         </button>
                       </div>
 
@@ -532,20 +606,37 @@ export default function BranchDeposits() {
                           >
                             <div className="px-4 pb-4 pt-1 space-y-2">
                               {itemCount === 0 ? (
-                                <p className="text-xs italic text-slate-400 text-center py-2">No products recorded</p>
+                                <p className="text-xs italic text-slate-400 text-center py-2">
+                                  No products recorded
+                                </p>
                               ) : (
                                 o.items.map((item, i) => {
-                                  const firstImg = Array.isArray(item.imageUrls) && item.imageUrls.length > 0 ? item.imageUrls[0] : null;
+                                  const firstImg =
+                                    Array.isArray(item.imageUrls) &&
+                                    item.imageUrls.length > 0
+                                      ? item.imageUrls[0]
+                                      : null;
                                   return (
-                                    <div key={item.id || i} className="flex gap-3 bg-slate-50 rounded-lg p-3 border border-slate-200">
+                                    <div
+                                      key={item.id || i}
+                                      className="flex gap-3 bg-slate-50 rounded-lg p-3 border border-slate-200"
+                                    >
                                       <button
                                         type="button"
-                                        onClick={() => firstImg && setPreviewImage(firstImg)}
+                                        onClick={() =>
+                                          firstImg && setPreviewImage(firstImg)
+                                        }
                                         disabled={!firstImg}
-                                        className="flex-shrink-0 w-14 h-14 rounded-md overflow-hidden border border-slate-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-slate-400 transition-colors"
+                                        className="relative flex-shrink-0 w-14 h-14 rounded-md overflow-hidden border border-slate-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-slate-400 transition-colors"
                                       >
                                         {firstImg ? (
-                                          <img src={firstImg} alt={item.name} className="w-full h-full object-cover" />
+                                          <Image
+                                            src={firstImg}
+                                            alt={item.name || 'item'}
+                                            fill
+                                            sizes="56px"
+                                            className="object-cover"
+                                          />
                                         ) : (
                                           <PhotoIcon className="w-6 h-6 text-slate-300" />
                                         )}
@@ -555,15 +646,49 @@ export default function BranchDeposits() {
                                         <div className="flex items-center justify-between gap-2">
                                           <p className="font-semibold text-sm text-slate-900 truncate">
                                             {item.name}
-                                            {item.purity && <span className="ml-1 text-[10px] text-slate-500 font-normal">({item.purity})</span>}
+                                            {item.purity && (
+                                              <span className="ml-1 text-[10px] text-slate-500 font-normal">
+                                                ({item.purity})
+                                              </span>
+                                            )}
                                           </p>
-                                          <span className="text-xs text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">×{item.count}</span>
+                                          <span className="text-xs text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                            ×{item.count}
+                                          </span>
                                         </div>
                                         <div className="mt-2 grid grid-cols-4 gap-1 text-[10px] text-slate-600">
-                                          <div><span className="text-slate-400 block mb-0.5">Gross</span><span className="font-semibold">{(item.grossWeight || 0).toFixed(2)}</span></div>
-                                          <div><span className="text-slate-400 block mb-0.5">Stone</span><span className="font-semibold">{(item.stoneWeight || 0).toFixed(2)}</span></div>
-                                          <div><span className="text-slate-400 block mb-0.5">Dust</span><span className="font-semibold">{(item.dustWeight || 0).toFixed(2)}</span></div>
-                                          <div><span className="text-slate-900 block font-medium mb-0.5">Net</span><span className="font-bold text-slate-900">{(item.netWeight || 0).toFixed(2)}</span></div>
+                                          <div>
+                                            <span className="text-slate-400 block mb-0.5">
+                                              Gross
+                                            </span>
+                                            <span className="font-semibold">
+                                              {(item.grossWeight || 0).toFixed(2)}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-slate-400 block mb-0.5">
+                                              Stone
+                                            </span>
+                                            <span className="font-semibold">
+                                              {(item.stoneWeight || 0).toFixed(2)}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-slate-400 block mb-0.5">
+                                              Dust
+                                            </span>
+                                            <span className="font-semibold">
+                                              {(item.dustWeight || 0).toFixed(2)}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-slate-900 block font-medium mb-0.5">
+                                              Net
+                                            </span>
+                                            <span className="font-bold text-slate-900">
+                                              {(item.netWeight || 0).toFixed(2)}
+                                            </span>
+                                          </div>
                                         </div>
                                       </div>
                                     </div>
@@ -572,8 +697,12 @@ export default function BranchDeposits() {
                               )}
                               {itemCount > 0 && (
                                 <div className="flex justify-between text-[11px] pt-2 mt-1 border-t border-slate-200">
-                                  <span className="text-slate-500">Order net total</span>
-                                  <span className="font-bold text-slate-900">{totalNet.toFixed(3)}g</span>
+                                  <span className="text-slate-500">
+                                    Order net total
+                                  </span>
+                                  <span className="font-bold text-slate-900">
+                                    {totalNet.toFixed(3)}g
+                                  </span>
                                 </div>
                               )}
                             </div>
@@ -588,14 +717,23 @@ export default function BranchDeposits() {
               <div className="border-t border-slate-200 bg-white px-6 py-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-slate-600">
-                    Selected <span className="font-bold text-slate-900">{selectedSummary.count}</span> of {selected.orders.length}
+                    Selected{' '}
+                    <span className="font-bold text-slate-900">
+                      {selectedSummary.count}
+                    </span>{' '}
+                    of {selected.orders.length}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {Object.entries(selectedSummary.byPurity).map(([purity, weight]) => (
-                      <span key={purity} className="bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-1 rounded-md font-medium">
-                        {purity}: {weight.toFixed(3)}g
-                      </span>
-                    ))}
+                    {Object.entries(selectedSummary.byPurity).map(
+                      ([purity, weight]) => (
+                        <span
+                          key={purity}
+                          className="bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-1 rounded-md font-medium"
+                        >
+                          {purity}: {weight.toFixed(3)}g
+                        </span>
+                      )
+                    )}
                     <span className="bg-slate-900 text-white px-2.5 py-1 rounded-md font-bold border border-slate-900">
                       Total {selectedSummary.total.toFixed(3)}g
                     </span>
@@ -614,7 +752,9 @@ export default function BranchDeposits() {
                     disabled={submitting || selectedOrders.length === 0}
                     className="flex-[2] bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded-lg shadow-sm disabled:opacity-50 transition-colors flex items-center justify-center text-sm"
                   >
-                    {submitting ? 'Receiving...' : `Receive ${selectedOrders.length} Order(s)`}
+                    {submitting
+                      ? 'Receiving...'
+                      : `Receive ${selectedOrders.length} Order(s)`}
                   </button>
                 </div>
               </div>
@@ -647,8 +787,12 @@ export default function BranchDeposits() {
                     <ClipboardDocumentCheckIcon className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="text-lg font-bold text-slate-900">Deposit Details</h2>
-                    <p className="text-xs text-slate-500 font-mono mt-0.5">#{selectedDeposit.id.slice(-8).toUpperCase()}</p>
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Deposit Details
+                    </h2>
+                    <p className="text-xs text-slate-500 font-mono mt-0.5">
+                      #{selectedDeposit.id.slice(-8).toUpperCase()}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -665,21 +809,38 @@ export default function BranchDeposits() {
                     <div className="w-6 h-6 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" />
                   </div>
                 ) : !depositDetail ? (
-                  <p className="text-center text-slate-500 py-8">No detail available.</p>
+                  <p className="text-center text-slate-500 py-8">
+                    No detail available.
+                  </p>
                 ) : (
                   <>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                       <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">Total Weight</p>
-                        <p className="text-2xl font-bold text-slate-900">{depositDetail.deposit.weight.toFixed(3)}<span className="text-sm font-normal text-slate-400">g</span></p>
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">
+                          Total Weight
+                        </p>
+                        <p className="text-2xl font-bold text-slate-900">
+                          {depositDetail.deposit.weight.toFixed(3)}
+                          <span className="text-sm font-normal text-slate-400">
+                            g
+                          </span>
+                        </p>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">Purity</p>
-                        <p className="text-2xl font-bold text-slate-900">{depositDetail.deposit.purity}</p>
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">
+                          Purity
+                        </p>
+                        <p className="text-2xl font-bold text-slate-900">
+                          {depositDetail.deposit.purity}
+                        </p>
                       </div>
                       <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">Orders</p>
-                        <p className="text-2xl font-bold text-slate-900">{depositDetail.orders.length}</p>
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold mb-1">
+                          Orders
+                        </p>
+                        <p className="text-2xl font-bold text-slate-900">
+                          {depositDetail.orders.length}
+                        </p>
                       </div>
                     </div>
 
@@ -687,19 +848,35 @@ export default function BranchDeposits() {
                       <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
                         <div className="flex items-center gap-2 mb-1.5">
                           <UserCircleIcon className="w-4 h-4 text-slate-500" />
-                          <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold">Deposited by agent</p>
+                          <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold">
+                            Deposited by agent
+                          </p>
                         </div>
-                        <p className="font-semibold text-slate-900">{depositDetail.deposit.agent?.name || '—'}</p>
-                        {depositDetail.deposit.agent?.phone && <p className="text-xs text-slate-500 mt-0.5">{depositDetail.deposit.agent.phone}</p>}
+                        <p className="font-semibold text-slate-900">
+                          {depositDetail.deposit.agent?.name || '—'}
+                        </p>
+                        {depositDetail.deposit.agent?.phone && (
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {depositDetail.deposit.agent.phone}
+                          </p>
+                        )}
                       </div>
 
                       <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
                         <div className="flex items-center gap-2 mb-1.5">
                           <CheckCircleIcon className="w-4 h-4 text-emerald-600" />
-                          <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold">Received by</p>
+                          <p className="text-[10px] uppercase tracking-wide text-slate-500 font-bold">
+                            Received by
+                          </p>
                         </div>
-                        <p className="font-semibold text-slate-900">{depositDetail.receivedByUser?.name || '—'}</p>
-                        {depositDetail.receivedByUser?.phone && <p className="text-xs text-slate-500 mt-0.5">{depositDetail.receivedByUser.phone}</p>}
+                        <p className="font-semibold text-slate-900">
+                          {depositDetail.receivedByUser?.name || '—'}
+                        </p>
+                        {depositDetail.receivedByUser?.phone && (
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {depositDetail.receivedByUser.phone}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -707,15 +884,27 @@ export default function BranchDeposits() {
                       <div className="flex items-center gap-2">
                         <BuildingStorefrontIcon className="w-4 h-4 text-slate-400" />
                         <span className="text-slate-500">At branch:</span>
-                        <span className="font-semibold text-slate-900">{depositDetail.deposit.branch?.name} {depositDetail.deposit.branch?.code && `(${depositDetail.deposit.branch.code})`}</span>
+                        <span className="font-semibold text-slate-900">
+                          {depositDetail.deposit.branch?.name}{' '}
+                          {depositDetail.deposit.branch?.code &&
+                            `(${depositDetail.deposit.branch.code})`}
+                        </span>
                       </div>
-                      <div className="text-slate-500 font-medium">{new Date(depositDetail.deposit.depositedAt).toLocaleString('en-GB')}</div>
+                      <div className="text-slate-500 font-medium">
+                        {new Date(
+                          depositDetail.deposit.depositedAt
+                        ).toLocaleString('en-GB')}
+                      </div>
                     </div>
 
                     {depositDetail.deposit.notes && (
                       <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-                        <p className="text-[10px] uppercase tracking-wide text-amber-700 font-bold mb-1">Notes</p>
-                        <p className="text-sm text-slate-800 whitespace-pre-line">{depositDetail.deposit.notes}</p>
+                        <p className="text-[10px] uppercase tracking-wide text-amber-700 font-bold mb-1">
+                          Notes
+                        </p>
+                        <p className="text-sm text-slate-800 whitespace-pre-line">
+                          {depositDetail.deposit.notes}
+                        </p>
                       </div>
                     )}
 
@@ -729,20 +918,45 @@ export default function BranchDeposits() {
                         {depositDetail.orders.map((o) => {
                           const isOpen = !!expandedDetailOrders[o.id];
                           const itemCount = o.items?.length || 0;
-                          const totalNet = (o.items || []).reduce((s, i) => s + (i.netWeight || 0), 0);
+                          const totalNet = (o.items || []).reduce(
+                            (s, i) => s + (i.netWeight || 0),
+                            0
+                          );
 
                           return (
-                            <div key={o.id} className="rounded-xl border border-slate-200 bg-white">
+                            <div
+                              key={o.id}
+                              className="rounded-xl border border-slate-200 bg-white"
+                            >
                               <div className="flex items-center gap-3 p-4">
                                 <div className="flex-1 min-w-0">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="font-mono text-xs text-slate-500">#{o.id.slice(-8).toUpperCase()}</span>
-                                    <span className="text-xs bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md font-medium">{o.weight.toFixed(3)}g · {o.purity}</span>
-                                    {o.paymentMode && <span className="text-[10px] bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-md">{o.paymentMode}</span>}
+                                    <span className="font-mono text-xs text-slate-500">
+                                      #{o.id.slice(-8).toUpperCase()}
+                                    </span>
+                                    <span className="text-xs bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md font-medium">
+                                      {o.weight.toFixed(3)}g · {o.purity}
+                                    </span>
+                                    {o.paymentMode && (
+                                      <span className="text-[10px] bg-slate-50 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-md">
+                                        {o.paymentMode}
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="text-xs text-slate-500 mt-1 truncate">
-                                    {o.customer?.name || '—'} • {new Date(o.createdAt).toLocaleString('en-GB')}
-                                    {o.finalPrice != null && <>{' '}• <span className="font-semibold text-slate-700">₹{o.finalPrice.toFixed(2)}</span></>}
+                                    {o.customer?.name || '—'} •{' '}
+                                    {new Date(o.createdAt).toLocaleString(
+                                      'en-GB'
+                                    )}
+                                    {o.finalPrice != null && (
+                                      <>
+                                        {' '}
+                                        •{' '}
+                                        <span className="font-semibold text-slate-700">
+                                          ₹{o.finalPrice.toFixed(2)}
+                                        </span>
+                                      </>
+                                    )}
                                   </p>
                                 </div>
 
@@ -752,7 +966,11 @@ export default function BranchDeposits() {
                                   className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors"
                                 >
                                   {itemCount} item{itemCount !== 1 ? 's' : ''}
-                                  {isOpen ? <ChevronUpIcon className="w-3.5 h-3.5" /> : <ChevronDownIcon className="w-3.5 h-3.5" />}
+                                  {isOpen ? (
+                                    <ChevronUpIcon className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDownIcon className="w-3.5 h-3.5" />
+                                  )}
                                 </button>
                               </div>
 
@@ -767,20 +985,38 @@ export default function BranchDeposits() {
                                   >
                                     <div className="px-4 pb-4 pt-1 space-y-2">
                                       {itemCount === 0 ? (
-                                        <p className="text-xs italic text-slate-400 text-center py-2">No products recorded</p>
+                                        <p className="text-xs italic text-slate-400 text-center py-2">
+                                          No products recorded
+                                        </p>
                                       ) : (
                                         o.items.map((item, i) => {
-                                          const firstImg = Array.isArray(item.imageUrls) && item.imageUrls.length > 0 ? item.imageUrls[0] : null;
+                                          const firstImg =
+                                            Array.isArray(item.imageUrls) &&
+                                            item.imageUrls.length > 0
+                                              ? item.imageUrls[0]
+                                              : null;
                                           return (
-                                            <div key={item.id || i} className="flex gap-3 bg-slate-50 rounded-lg p-3 border border-slate-200">
+                                            <div
+                                              key={item.id || i}
+                                              className="flex gap-3 bg-slate-50 rounded-lg p-3 border border-slate-200"
+                                            >
                                               <button
                                                 type="button"
-                                                onClick={() => firstImg && setPreviewImage(firstImg)}
+                                                onClick={() =>
+                                                  firstImg &&
+                                                  setPreviewImage(firstImg)
+                                                }
                                                 disabled={!firstImg}
-                                                className="flex-shrink-0 w-14 h-14 rounded-md overflow-hidden border border-slate-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-slate-400 transition-colors"
+                                                className="relative flex-shrink-0 w-14 h-14 rounded-md overflow-hidden border border-slate-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-slate-400 transition-colors"
                                               >
                                                 {firstImg ? (
-                                                  <img src={firstImg} alt={item.name} className="w-full h-full object-cover" />
+                                                  <Image
+                                                    src={firstImg}
+                                                    alt={item.name || 'item'}
+                                                    fill
+                                                    sizes="56px"
+                                                    className="object-cover"
+                                                  />
                                                 ) : (
                                                   <PhotoIcon className="w-6 h-6 text-slate-300" />
                                                 )}
@@ -790,15 +1026,57 @@ export default function BranchDeposits() {
                                                 <div className="flex items-center justify-between gap-2">
                                                   <p className="font-semibold text-sm text-slate-900 truncate">
                                                     {item.name}
-                                                    {item.purity && <span className="ml-1 text-[10px] text-slate-500 font-normal">({item.purity})</span>}
+                                                    {item.purity && (
+                                                      <span className="ml-1 text-[10px] text-slate-500 font-normal">
+                                                        ({item.purity})
+                                                      </span>
+                                                    )}
                                                   </p>
-                                                  <span className="text-xs text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">×{item.count}</span>
+                                                  <span className="text-xs text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                                    ×{item.count}
+                                                  </span>
                                                 </div>
                                                 <div className="mt-2 grid grid-cols-4 gap-1 text-[10px] text-slate-600">
-                                                  <div><span className="text-slate-400 block mb-0.5">Gross</span><span className="font-semibold">{(item.grossWeight || 0).toFixed(2)}</span></div>
-                                                  <div><span className="text-slate-400 block mb-0.5">Stone</span><span className="font-semibold">{(item.stoneWeight || 0).toFixed(2)}</span></div>
-                                                  <div><span className="text-slate-400 block mb-0.5">Dust</span><span className="font-semibold">{(item.dustWeight || 0).toFixed(2)}</span></div>
-                                                  <div><span className="text-slate-900 block font-medium mb-0.5">Net</span><span className="font-bold text-slate-900">{(item.netWeight || 0).toFixed(2)}</span></div>
+                                                  <div>
+                                                    <span className="text-slate-400 block mb-0.5">
+                                                      Gross
+                                                    </span>
+                                                    <span className="font-semibold">
+                                                      {(
+                                                        item.grossWeight || 0
+                                                      ).toFixed(2)}
+                                                    </span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-slate-400 block mb-0.5">
+                                                      Stone
+                                                    </span>
+                                                    <span className="font-semibold">
+                                                      {(
+                                                        item.stoneWeight || 0
+                                                      ).toFixed(2)}
+                                                    </span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-slate-400 block mb-0.5">
+                                                      Dust
+                                                    </span>
+                                                    <span className="font-semibold">
+                                                      {(
+                                                        item.dustWeight || 0
+                                                      ).toFixed(2)}
+                                                    </span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-slate-900 block font-medium mb-0.5">
+                                                      Net
+                                                    </span>
+                                                    <span className="font-bold text-slate-900">
+                                                      {(
+                                                        item.netWeight || 0
+                                                      ).toFixed(2)}
+                                                    </span>
+                                                  </div>
                                                 </div>
                                               </div>
                                             </div>
@@ -807,8 +1085,12 @@ export default function BranchDeposits() {
                                       )}
                                       {itemCount > 0 && (
                                         <div className="flex justify-between text-[11px] pt-2 mt-1 border-t border-slate-200">
-                                          <span className="text-slate-500">Order net total</span>
-                                          <span className="font-bold text-slate-900">{totalNet.toFixed(3)}g</span>
+                                          <span className="text-slate-500">
+                                            Order net total
+                                          </span>
+                                          <span className="font-bold text-slate-900">
+                                            {totalNet.toFixed(3)}g
+                                          </span>
                                         </div>
                                       )}
                                     </div>

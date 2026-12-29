@@ -1,6 +1,7 @@
 // app/components/BranchPurchaseAgreement.jsx
 'use client';
 import { forwardRef } from 'react';
+import Image from 'next/image';
 
 const num = (v, fallback = 0) => {
   const n = Number(v);
@@ -71,13 +72,11 @@ const S = {
     paddingLeft: '18px',
     fontSize: '10px',
     lineHeight: 1.6,
-     orphans: 3, 
-    widows: 3, 
+    orphans: 3,
+    widows: 3,
   },
-  li: { marginBottom: '6px',
-        pageBreakInside: 'avoid',
-   },
-  
+  li: { marginBottom: '6px', pageBreakInside: 'avoid' },
+
   signGrid: {
     display: 'grid',
     gridTemplateColumns: '1fr 1fr',
@@ -100,22 +99,24 @@ const BranchPurchaseAgreement = forwardRef(function BranchPurchaseAgreement({ or
   const totalNet = items.reduce((s, i) => s + num(i.netWeight), 0);
   const totalGross = items.reduce((s, i) => s + num(i.grossWeight), 0);
   const finalOffer = num(order.finalPrice || order.agentOffer || order.estimatedTotal);
-  
+
   const docDate = new Date(order.createdAt).toLocaleString('en-IN');
   const docNo = `GC/BA/${order.branch?.code || 'HO'}/${order.id.slice(-6).toUpperCase()}`;
   const linkedEstimate = `GC/EA/${order.branch?.code || 'HO'}/${order.id.slice(-6).toUpperCase()}`;
 
   return (
     <div ref={ref} id="purchase-agreement" style={S.page}>
-      
+
       {/* ================= HEADER ================= */}
       <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid #111827', paddingBottom: '10px', marginBottom: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <img
+          <Image
             src="/images/gcentro_logo.png"
             alt="Gold Centro"
-            crossOrigin="anonymous"
-            style={{ width: '60px', height: '60px', objectFit: 'contain' }}
+            width={60}
+            height={60}
+            priority
+            style={{ objectFit: 'contain' }}
           />
           <div>
             <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 700, letterSpacing: '0.5px' }}>
@@ -242,7 +243,7 @@ const BranchPurchaseAgreement = forwardRef(function BranchPurchaseAgreement({ or
           </tr>
         </tfoot>
       </table>
-      
+
       <div style={{ ...S.box, fontSize: '10px', marginTop: '10px' }}>
         <strong>വിലയിരുത്തൽ / കുറവ് വിശദീകരണം:</strong> _________________________________________________________<br/><br/>
         <strong>തുക അക്ഷരത്തിൽ:</strong> __________________________________________________________________<br/><br/>
@@ -296,7 +297,7 @@ const BranchPurchaseAgreement = forwardRef(function BranchPurchaseAgreement({ or
             </div>
           </div>
         </div>
-        
+
         {/* Witnesses */}
         <div style={{ ...S.signGrid, marginTop: '20px' }}>
           <div style={{ borderTop: '1px dashed #9ca3af', paddingTop: '10px' }}>

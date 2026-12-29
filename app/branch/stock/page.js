@@ -1,7 +1,7 @@
-// app/branch/stock/page.js (or wherever this component lives)
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CubeIcon,
@@ -26,17 +26,30 @@ export default function BranchStock() {
 
   useEffect(() => {
     if (!user?.branchId) return;
-    fetch(`/api/branch/stock?branchId=${user.branchId}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) {
+    let cancelled = false;
+
+    const loadStock = async () => {
+      try {
+        const r = await fetch(`/api/branch/stock?branchId=${user.branchId}`);
+        const d = await r.json();
+        if (!cancelled && d.success) {
           setItems(d.items || []);
           setByPurity(d.byPurity || {});
           setInTransitItems(d.inTransitItems || []);
           setInTransitByPurity(d.inTransitByPurity || {});
         }
-      })
-      .finally(() => setLoading(false));
+      } catch {
+        /* ignore */
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadStock();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   const filteredItems = useMemo(() => {
@@ -55,8 +68,14 @@ export default function BranchStock() {
   const purities = Object.keys(byPurity);
   const totalNet = purities.reduce((s, p) => s + byPurity[p].netWeight, 0);
   const totalGross = purities.reduce((s, p) => s + byPurity[p].grossWeight, 0);
-  const totalPieces = purities.reduce((s, p) => s + byPurity[p].totalPieces, 0);
-  const inTransitTotal = inTransitItems.reduce((s, it) => s + (it.netWeight || 0), 0);
+  const totalPieces = purities.reduce(
+    (s, p) => s + byPurity[p].totalPieces,
+    0
+  );
+  const inTransitTotal = inTransitItems.reduce(
+    (s, it) => s + (it.netWeight || 0),
+    0
+  );
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-12">
@@ -70,7 +89,7 @@ export default function BranchStock() {
         </p>
       </div>
 
-      {/* Summary Card - Clean & Bordered */}
+      {/* Summary Card */}
       <div className="bg-white rounded-xl border border-slate-200 border-l-4 border-l-amber-500 shadow-sm p-6 relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div>
@@ -78,30 +97,43 @@ export default function BranchStock() {
               Total Net Stock
             </p>
             <p className="text-4xl font-bold text-slate-900 mt-2">
-              {totalNet.toFixed(3)} <span className="text-2xl text-slate-400 font-normal">g</span>
+              {totalNet.toFixed(3)}{' '}
+              <span className="text-2xl text-slate-400 font-normal">g</span>
             </p>
           </div>
-          
+
           <div className="flex gap-8 md:gap-12 border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-8">
             <div>
-              <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">Gross</p>
-              <p className="text-lg font-semibold text-slate-900 mt-1">{totalGross.toFixed(3)}g</p>
+              <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">
+                Gross
+              </p>
+              <p className="text-lg font-semibold text-slate-900 mt-1">
+                {totalGross.toFixed(3)}g
+              </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">Pieces</p>
-              <p className="text-lg font-semibold text-slate-900 mt-1">{totalPieces}</p>
+              <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">
+                Pieces
+              </p>
+              <p className="text-lg font-semibold text-slate-900 mt-1">
+                {totalPieces}
+              </p>
             </div>
             {inTransitTotal > 0 && (
               <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">In Transit</p>
-                <p className="text-lg font-semibold text-amber-600 mt-1">+{inTransitTotal.toFixed(3)}g</p>
+                <p className="text-xs text-slate-500 uppercase tracking-wide font-medium">
+                  In Transit
+                </p>
+                <p className="text-lg font-semibold text-amber-600 mt-1">
+                  +{inTransitTotal.toFixed(3)}g
+                </p>
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* In-Transit Alert - Softened */}
+      {/* In-Transit Alert */}
       {inTransitItems.length > 0 && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 flex items-start gap-4">
           <TruckIcon className="w-6 h-6 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -113,12 +145,14 @@ export default function BranchStock() {
               {Object.entries(inTransitByPurity).map(([p, v], idx) => (
                 <span key={p}>
                   {idx > 0 && ' • '}
-                  <strong>{p}</strong>: {(v.netWeight || 0).toFixed(2)}g ({v.count} items)
+                  <strong>{p}</strong>: {(v.netWeight || 0).toFixed(2)}g (
+                  {v.count} items)
                 </span>
               ))}
             </p>
             <p className="text-xs text-amber-600 mt-2">
-              Mark movements as received in the Movements tab to add them to your stock.
+              Mark movements as received in the Movements tab to add them to
+              your stock.
             </p>
           </div>
         </div>
@@ -142,11 +176,16 @@ export default function BranchStock() {
                       {purity} Gold
                     </p>
                     <p className="text-3xl font-bold text-slate-900 mt-1">
-                      {(v.netWeight || 0).toFixed(2)}<span className="text-lg text-slate-400 font-normal ml-1">g</span>
+                      {(v.netWeight || 0).toFixed(2)}
+                      <span className="text-lg text-slate-400 font-normal ml-1">
+                        g
+                      </span>
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="text-xs text-slate-400 uppercase tracking-wide font-medium">Pieces</p>
+                    <p className="text-xs text-slate-400 uppercase tracking-wide font-medium">
+                      Pieces
+                    </p>
                     <p className="text-xl font-semibold text-slate-700 mt-1">
                       {v.totalPieces}
                     </p>
@@ -154,10 +193,14 @@ export default function BranchStock() {
                 </div>
                 <div className="mt-5 pt-4 border-t border-slate-100 flex justify-between text-xs">
                   <span className="text-slate-500">
-                    Gross: <span className="font-medium text-slate-700">{(v.grossWeight || 0).toFixed(2)}g</span>
+                    Gross:{' '}
+                    <span className="font-medium text-slate-700">
+                      {(v.grossWeight || 0).toFixed(2)}g
+                    </span>
                   </span>
                   <span className="text-slate-500">
-                    Items: <span className="font-medium text-slate-700">{v.count}</span>
+                    Items:{' '}
+                    <span className="font-medium text-slate-700">{v.count}</span>
                   </span>
                 </div>
               </motion.div>
@@ -166,7 +209,7 @@ export default function BranchStock() {
         </div>
       )}
 
-      {/* Filter chips - High Contrast Minimal */}
+      {/* Filter chips */}
       {items.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-2">
           <button
@@ -209,10 +252,17 @@ export default function BranchStock() {
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
             <h2 className="font-semibold text-slate-900">
-              {filter === 'ALL' ? 'All Stock Items' : `${filter} Items`} <span className="text-slate-400 font-normal ml-1">({filteredItems.length})</span>
+              {filter === 'ALL' ? 'All Stock Items' : `${filter} Items`}{' '}
+              <span className="text-slate-400 font-normal ml-1">
+                ({filteredItems.length})
+              </span>
             </h2>
             <p className="text-sm font-medium text-slate-600">
-              Total: {filteredItems.reduce((s, i) => s + (i.netWeight || 0), 0).toFixed(3)}g
+              Total:{' '}
+              {filteredItems
+                .reduce((s, i) => s + (i.netWeight || 0), 0)
+                .toFixed(3)}
+              g
             </p>
           </div>
           <div className="divide-y divide-slate-100">
@@ -235,13 +285,15 @@ export default function BranchStock() {
                     type="button"
                     onClick={() => firstImg && setPreviewImage(firstImg)}
                     disabled={!firstImg}
-                    className="flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-slate-200 hover:border-amber-400 transition-colors bg-slate-50 flex items-center justify-center disabled:cursor-default"
+                    className="relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-slate-200 hover:border-amber-400 transition-colors bg-slate-50 flex items-center justify-center disabled:cursor-default"
                   >
                     {firstImg ? (
-                      <img
+                      <Image
                         src={firstImg}
-                        alt={item.name}
-                        className="w-full h-full object-cover"
+                        alt={item.name || 'stock item'}
+                        fill
+                        sizes="80px"
+                        className="object-cover"
                       />
                     ) : (
                       <PhotoIcon className="w-8 h-8 text-slate-300" />
@@ -264,29 +316,51 @@ export default function BranchStock() {
 
                     {item.order && (
                       <p className="text-xs text-slate-500 mt-1">
-                        Order <span className="font-mono text-slate-700">#{item.order.id.slice(-6).toUpperCase()}</span>
-                        {item.order.customer?.name && ` • ${item.order.customer.name}`}
-                        {item.order.agent?.name && ` • Agent: ${item.order.agent.name}`}
+                        Order{' '}
+                        <span className="font-mono text-slate-700">
+                          #{item.order.id.slice(-6).toUpperCase()}
+                        </span>
+                        {item.order.customer?.name &&
+                          ` • ${item.order.customer.name}`}
+                        {item.order.agent?.name &&
+                          ` • Agent: ${item.order.agent.name}`}
                       </p>
                     )}
 
                     <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
                       <span className="text-slate-500 text-xs">
-                        Gross: <span className="font-medium text-slate-700">{(item.grossWeight || 0).toFixed(2)}g</span>
+                        Gross:{' '}
+                        <span className="font-medium text-slate-700">
+                          {(item.grossWeight || 0).toFixed(2)}g
+                        </span>
                       </span>
                       <span className="text-slate-500 text-xs">
-                        Stone: <span className="font-medium text-slate-700">{(item.stoneWeight || 0).toFixed(2)}g</span>
+                        Stone:{' '}
+                        <span className="font-medium text-slate-700">
+                          {(item.stoneWeight || 0).toFixed(2)}g
+                        </span>
                       </span>
                       <span className="text-slate-500 text-xs">
-                        Dust: <span className="font-medium text-slate-700">{(item.dustWeight || 0).toFixed(2)}g</span>
+                        Dust:{' '}
+                        <span className="font-medium text-slate-700">
+                          {(item.dustWeight || 0).toFixed(2)}g
+                        </span>
                       </span>
                       <span className="text-slate-900 text-xs bg-slate-100 px-2 py-0.5 rounded">
-                        Net: <span className="font-bold text-slate-900">{(item.netWeight || 0).toFixed(2)}g</span>
+                        Net:{' '}
+                        <span className="font-bold text-slate-900">
+                          {(item.netWeight || 0).toFixed(2)}g
+                        </span>
                       </span>
                     </div>
 
                     <p className="text-[11px] text-slate-400 mt-2 uppercase tracking-wide">
-                      Added {new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      Added{' '}
+                      {new Date(item.createdAt).toLocaleDateString('en-GB', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
                     </p>
                   </div>
                 </motion.div>
@@ -312,9 +386,12 @@ export default function BranchStock() {
             >
               <XMarkIcon className="w-6 h-6" />
             </button>
-            <img
+            <Image
               src={previewImage}
               alt="Stock Item Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
               className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             />

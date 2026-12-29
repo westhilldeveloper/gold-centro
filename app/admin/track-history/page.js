@@ -1,11 +1,10 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   MagnifyingGlassIcon,
-  FunnelIcon,
-  PhotoIcon,
   XMarkIcon,
   MapPinIcon,
   TruckIcon,
@@ -70,29 +69,36 @@ export default function TrackHistoryPage() {
   const [pipelineItemId, setPipelineItemId] = useState(null);
   const [view, setView] = useState('grid'); // 'grid' | 'list'
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (search) params.append('search', search);
-      if (branchFilter) params.append('branchId', branchFilter);
-      if (purityFilter) params.append('purity', purityFilter);
-
-      const res = await fetch(`/api/admin/track-history?${params}`);
-      const d = await res.json();
-      if (d.success) {
-        setItems(d.items || []);
-        if (d.branches) setBranches(d.branches);
-      }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // ---- Fetch (async; state updates happen after await) ----
   useEffect(() => {
-    fetchData();
+    let cancelled = false;
+
+    const loadItems = async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (search) params.append('search', search);
+        if (branchFilter) params.append('branchId', branchFilter);
+        if (purityFilter) params.append('purity', purityFilter);
+
+        const res = await fetch(`/api/admin/track-history?${params}`);
+        const d = await res.json();
+        if (!cancelled && d.success) {
+          setItems(d.items || []);
+          if (d.branches) setBranches(d.branches);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadItems();
+
+    return () => {
+      cancelled = true;
+    };
   }, [search, branchFilter, purityFilter]);
 
   // Apply status filter client-side
@@ -134,7 +140,7 @@ export default function TrackHistoryPage() {
             <Squares2X2Icon className="w-8 h-8 text-yellow-600" /> Track History
           </h1>
           <p className="text-gray-500 mt-1">
-            Search and track every item's current location and journey
+            Search and track every item&apos;s current location and journey
           </p>
         </div>
 
@@ -312,7 +318,7 @@ export default function TrackHistoryPage() {
             </div>
           )}
 
-          {/* ---- LIST VIEW (image left, one card per row) ---- */}
+          {/* ---- LIST VIEW ---- */}
           {view === 'list' && (
             <div className="space-y-3">
               {filteredItems.map((item) => (
@@ -345,9 +351,12 @@ export default function TrackHistoryPage() {
             >
               <XMarkIcon className="w-8 h-8" />
             </button>
-            <img
+            <Image
               src={previewImage}
               alt="Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
               className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             />

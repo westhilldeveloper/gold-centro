@@ -2,6 +2,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   XMarkIcon,
@@ -15,7 +16,6 @@ import {
   FireIcon,
   Square3Stack3DIcon,
   ArrowDownTrayIcon,
-  UserCircleIcon,
 } from '@heroicons/react/24/outline';
 
 const ICONS = {
@@ -38,7 +38,6 @@ const COLORS = {
   orange: { bg: 'bg-orange-100', text: 'text-orange-700', ring: 'ring-orange-200', line: 'bg-orange-300' },
 };
 
-// ✅ NEW: styling + label for current status
 const STATUS_CARD_STYLES = {
   AT_BRANCH: { wrap: 'bg-green-50 border-green-200', title: 'text-green-800' },
   IN_TRANSIT: { wrap: 'bg-yellow-50 border-yellow-200', title: 'text-yellow-800' },
@@ -57,22 +56,32 @@ export default function ItemPipelineModal({ itemId, onClose }) {
   const [previewImage, setPreviewImage] = useState(null);
 
   useEffect(() => {
-    if (!itemId) {
-      setData(null);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    setData(null);
+    if (!itemId) return;
+    let cancelled = false;
 
-    fetch(`/api/items/${itemId}/pipeline`)
-      .then((r) => r.json())
-      .then((d) => {
+    const loadPipeline = async () => {
+      setLoading(true);
+      setError('');
+      setData(null);
+
+      try {
+        const r = await fetch(`/api/items/${itemId}/pipeline`);
+        const d = await r.json();
+        if (cancelled) return;
         if (d.success) setData(d);
         else setError(d.error || 'Failed to load');
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadPipeline();
+
+    return () => {
+      cancelled = true;
+    };
   }, [itemId]);
 
   return (
@@ -140,13 +149,15 @@ export default function ItemPipelineModal({ itemId, onClose }) {
                           type="button"
                           onClick={() => firstImg && setPreviewImage(firstImg)}
                           disabled={!firstImg}
-                          className="flex-shrink-0 w-24 h-24 rounded-xl overflow-hidden border-2 border-gray-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-yellow-400 transition"
+                          className="relative flex-shrink-0 w-24 h-24 rounded-xl overflow-hidden border-2 border-gray-200 bg-white flex items-center justify-center disabled:cursor-default hover:border-yellow-400 transition"
                         >
                           {firstImg ? (
-                            <img
+                            <Image
                               src={firstImg}
-                              alt={data.item.name}
-                              className="w-full h-full object-cover"
+                              alt={data.item.name || 'item'}
+                              fill
+                              sizes="96px"
+                              className="object-cover"
                             />
                           ) : (
                             <PhotoIcon className="w-10 h-10 text-gray-300" />
@@ -211,7 +222,7 @@ export default function ItemPipelineModal({ itemId, onClose }) {
                     </div>
                   </div>
 
-                  {/* ✅ Current status — with carrier support */}
+                  {/* Current status — with carrier support */}
                   {(() => {
                     const cfg =
                       STATUS_CARD_STYLES[data.currentStatus] ||
@@ -314,7 +325,7 @@ export default function ItemPipelineModal({ itemId, onClose }) {
                                   )}
                                 </div>
 
-                                {/* ✅ NEW: Note links on SENT / RECEIVED events */}
+                                {/* Note links on SENT / RECEIVED events */}
                                 {(stage.transferNoteUrl ||
                                   stage.receivingNoteUrl) && (
                                   <div className="flex flex-wrap gap-2 mt-2">
@@ -389,10 +400,14 @@ export default function ItemPipelineModal({ itemId, onClose }) {
                   setPreviewImage(null);
                 }}
               >
-                <img
+                <Image
                   src={previewImage}
                   alt="Preview"
+                  width={1200}
+                  height={900}
+                  sizes="(max-width: 768px) 100vw, 768px"
                   className="max-w-full max-h-full object-contain rounded-lg"
+                  onClick={(e) => e.stopPropagation()}
                 />
               </motion.div>
             )}

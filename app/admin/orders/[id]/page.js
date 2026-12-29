@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
+import Image from 'next/image';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
@@ -105,14 +106,27 @@ export default function OrderDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    fetch(`/api/admin/orders/${id}/pipeline`)
-      .then((r) => r.json())
-      .then((d) => {
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const res = await fetch(`/api/admin/orders/${id}/pipeline`);
+        const d = await res.json();
+        if (cancelled) return;
         if (d.success) setData(d);
         else toast.error(d.error || 'Failed to load');
-      })
-      .catch((err) => toast.error(err.message))
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!cancelled) toast.error(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   // Fast lookup: itemId -> item object (has imageUrls, name, etc.)
@@ -138,46 +152,45 @@ export default function OrderDetailPage() {
   }, [data]);
 
   // Extract movement documents (transfer notes, receiving notes) from the timeline
-// Extract movement documents (transfer notes, receiving notes) from the timeline
-const movementDocuments = useMemo(() => {
-  if (!data?.orderTimeline) return [];
-  const docs = [];
-  const seen = new Set();
-  data.orderTimeline.forEach((event) => {
-    if (event.transferNoteUrl && !seen.has(event.transferNoteUrl)) {
-      docs.push({
-        label: `Transfer Note${
-          event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
-        }`,
-        url: event.transferNoteUrl,
-        type: 'transfer',
-      });
-      seen.add(event.transferNoteUrl);
-    }
-    if (event.receivingNoteUrl && !seen.has(event.receivingNoteUrl)) {
-      docs.push({
-        label: `Receiving Note${
-          event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
-        }`,
-        url: event.receivingNoteUrl,
-        type: 'receiving',
-      });
-      seen.add(event.receivingNoteUrl);
-    }
-    // Legacy — old field name
-    if (event.handoverSheetUrl && !seen.has(event.handoverSheetUrl)) {
-      docs.push({
-        label: `Handover Sheet${
-          event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
-        }`,
-        url: event.handoverSheetUrl,
-        type: 'transfer',
-      });
-      seen.add(event.handoverSheetUrl);
-    }
-  });
-  return docs;
-}, [data]);
+  const movementDocuments = useMemo(() => {
+    if (!data?.orderTimeline) return [];
+    const docs = [];
+    const seen = new Set();
+    data.orderTimeline.forEach((event) => {
+      if (event.transferNoteUrl && !seen.has(event.transferNoteUrl)) {
+        docs.push({
+          label: `Transfer Note${
+            event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
+          }`,
+          url: event.transferNoteUrl,
+          type: 'transfer',
+        });
+        seen.add(event.transferNoteUrl);
+      }
+      if (event.receivingNoteUrl && !seen.has(event.receivingNoteUrl)) {
+        docs.push({
+          label: `Receiving Note${
+            event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
+          }`,
+          url: event.receivingNoteUrl,
+          type: 'receiving',
+        });
+        seen.add(event.receivingNoteUrl);
+      }
+      // Legacy — old field name
+      if (event.handoverSheetUrl && !seen.has(event.handoverSheetUrl)) {
+        docs.push({
+          label: `Handover Sheet${
+            event.movementId ? ` #${event.movementId.slice(-6).toUpperCase()}` : ''
+          }`,
+          url: event.handoverSheetUrl,
+          type: 'transfer',
+        });
+        seen.add(event.handoverSheetUrl);
+      }
+    });
+    return docs;
+  }, [data]);
 
   if (loading) {
     return (
@@ -214,36 +227,39 @@ const movementDocuments = useMemo(() => {
 
       {/* Header */}
       <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6">
-        
-<div className="flex flex-wrap items-start justify-between gap-4">
-  <div>
-    <p className="font-mono text-sm text-gray-500">
-      Order #{order.id.slice(-8).toUpperCase()}
-    </p>
-    <h1 className="text-2xl font-bold text-gray-900 mt-1">
-      {order.customer?.name || 'Customer'}
-    </h1>
-    <p className="text-sm text-gray-500 mt-0.5">
-      {new Date(order.createdAt).toLocaleString()}
-    </p>
-  </div>
-  
-  {/* ADD THIS: Status & Type badges */}
-  <div className="flex flex-col items-end gap-2">
-    <span className={`text-xs px-3 py-1.5 rounded-full font-semibold uppercase tracking-wide ${statusStyle}`}>
-      {statusLabel}
-    </span>
-    <span className={`text-[10px] px-3 py-1 rounded-full font-bold uppercase tracking-wider ${
-      order.orderType === 'BRANCH_DIRECT' 
-        ? 'bg-purple-100 text-purple-700 border border-purple-200' 
-        : 'bg-blue-100 text-blue-700 border border-blue-200'
-    }`}>
-      {order.orderType === 'BRANCH_DIRECT' ? 'Branch Direct Purchase' : 'Agent Purchase'}
-    </span>
-  </div>
-</div>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="font-mono text-sm text-gray-500">
+              Order #{order.id.slice(-8).toUpperCase()}
+            </p>
+            <h1 className="text-2xl font-bold text-gray-900 mt-1">
+              {order.customer?.name || 'Customer'}
+            </h1>
+            <p className="text-sm text-gray-500 mt-0.5">
+              {new Date(order.createdAt).toLocaleString()}
+            </p>
+          </div>
 
-
+          {/* Status & Type badges */}
+          <div className="flex flex-col items-end gap-2">
+            <span
+              className={`text-xs px-3 py-1.5 rounded-full font-semibold uppercase tracking-wide ${statusStyle}`}
+            >
+              {statusLabel}
+            </span>
+            <span
+              className={`text-[10px] px-3 py-1 rounded-full font-bold uppercase tracking-wider ${
+                order.orderType === 'BRANCH_DIRECT'
+                  ? 'bg-purple-100 text-purple-700 border border-purple-200'
+                  : 'bg-blue-100 text-blue-700 border border-blue-200'
+              }`}
+            >
+              {order.orderType === 'BRANCH_DIRECT'
+                ? 'Branch Direct Purchase'
+                : 'Agent Purchase'}
+            </span>
+          </div>
+        </div>
 
         {/* Big stat row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
@@ -287,7 +303,7 @@ const movementDocuments = useMemo(() => {
           </div>
         </div>
 
-        {/* ⭐ Item thumbnails strip */}
+        {/* Item thumbnails strip */}
         {items.length > 0 && (
           <div className="mt-5 pt-5 border-t border-gray-100">
             <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">
@@ -320,7 +336,6 @@ const movementDocuments = useMemo(() => {
           )}
         </div>
 
-       
         <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-4">
           <div className="flex items-center gap-2 mb-2">
             <UserCircleIcon className="w-4 h-4 text-gray-500" />
@@ -329,13 +344,17 @@ const movementDocuments = useMemo(() => {
             </p>
           </div>
           <p className="font-semibold text-gray-900">
-            {order.orderType === 'BRANCH_DIRECT' 
-              ? (order.staff?.name || '—') 
-              : (order.agent?.name || '—')}
+            {order.orderType === 'BRANCH_DIRECT'
+              ? order.staff?.name || '—'
+              : order.agent?.name || '—'}
           </p>
-          {(order.orderType === 'BRANCH_DIRECT' ? order.staff?.phone : order.agent?.phone) && (
+          {(order.orderType === 'BRANCH_DIRECT'
+            ? order.staff?.phone
+            : order.agent?.phone) && (
             <p className="text-xs text-gray-500">
-              {order.orderType === 'BRANCH_DIRECT' ? order.staff.phone : order.agent.phone}
+              {order.orderType === 'BRANCH_DIRECT'
+                ? order.staff.phone
+                : order.agent.phone}
             </p>
           )}
           {order.agent?.branch && order.orderType !== 'BRANCH_DIRECT' && (
@@ -363,7 +382,7 @@ const movementDocuments = useMemo(() => {
         </div>
       </div>
 
-      {/* ⭐ Where items are now — with thumbnails */}
+      {/* Where items are now — with thumbnails */}
       <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-5">
         <p className="text-sm font-semibold text-gray-700 mb-3">
           📍 Where the items are now
@@ -383,7 +402,8 @@ const movementDocuments = useMemo(() => {
                     className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-medium ${cfg.badge}`}
                   >
                     <Icon className="w-3.5 h-3.5" />
-                    {count} item{count > 1 ? 's' : ''} {cfg.label.toLowerCase()}
+                    {count} item{count > 1 ? 's' : ''}{' '}
+                    {cfg.label.toLowerCase()}
                   </span>
                 </div>
                 <ItemThumbStrip
@@ -399,7 +419,7 @@ const movementDocuments = useMemo(() => {
         </div>
       </div>
 
-      {/* ⭐ Unified timeline — with per-event thumbnails */}
+      {/* Unified timeline — with per-event thumbnails */}
       <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6">
         <h2 className="text-lg font-semibold text-gray-900 mb-4">
           Journey ({orderTimeline.length} events)
@@ -413,7 +433,7 @@ const movementDocuments = useMemo(() => {
             const touchesAll = event.itemCount === stats.totalItems;
             const touchesSome = event.itemCount < stats.totalItems;
 
-            // Resolve items involved in this event 
+            // Resolve items involved in this event
             const eventItems = (event.itemIds || [])
               .map((iid) => itemLookup[iid])
               .filter(Boolean);
@@ -462,7 +482,7 @@ const movementDocuments = useMemo(() => {
                     </p>
                   )}
 
-                  {/* ⭐ Item thumbnails for this event */}
+                  {/* Item thumbnails for this event */}
                   {eventItems.length > 0 && (
                     <div className="mt-2">
                       <ItemThumbStrip
@@ -497,41 +517,44 @@ const movementDocuments = useMemo(() => {
                   </div>
 
                   {(event.transferNoteUrl ||
-  event.receivingNoteUrl ||
-  event.handoverSheetUrl) && (
-  <div className="flex flex-wrap gap-2 mt-1.5">
-    {event.transferNoteUrl && (
-      <a
-        href={event.transferNoteUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-[11px] bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
-      >
-        <ArrowDownTrayIcon className="w-3 h-3" /> View Transfer Note
-      </a>
-    )}
-    {event.receivingNoteUrl && (
-      <a
-        href={event.receivingNoteUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-[11px] bg-green-50 hover:bg-green-100 border border-green-200 text-green-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
-      >
-        <ArrowDownTrayIcon className="w-3 h-3" /> View Receiving Note
-      </a>
-    )}
-    {event.handoverSheetUrl && (
-      <a
-        href={event.handoverSheetUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-[11px] bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
-      >
-        <ArrowDownTrayIcon className="w-3 h-3" /> View Handover Sheet
-      </a>
-    )}
-  </div>
-)}
+                    event.receivingNoteUrl ||
+                    event.handoverSheetUrl) && (
+                    <div className="flex flex-wrap gap-2 mt-1.5">
+                      {event.transferNoteUrl && (
+                        <a
+                          href={event.transferNoteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
+                        >
+                          <ArrowDownTrayIcon className="w-3 h-3" /> View
+                          Transfer Note
+                        </a>
+                      )}
+                      {event.receivingNoteUrl && (
+                        <a
+                          href={event.receivingNoteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] bg-green-50 hover:bg-green-100 border border-green-200 text-green-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
+                        >
+                          <ArrowDownTrayIcon className="w-3 h-3" /> View
+                          Receiving Note
+                        </a>
+                      )}
+                      {event.handoverSheetUrl && (
+                        <a
+                          href={event.handoverSheetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 px-2 py-1 rounded-lg underline-offset-2 hover:underline font-medium"
+                        >
+                          <ArrowDownTrayIcon className="w-3 h-3" /> View
+                          Handover Sheet
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               </motion.div>
             );
@@ -582,16 +605,30 @@ const movementDocuments = useMemo(() => {
                     </div>
 
                     <div className="mt-1 flex gap-3 text-xs text-gray-600">
-  <span>Gross <strong className="text-gray-800">{(item.grossWeight || 0).toFixed(2)}g</strong></span>
-  <span>Net <strong className="text-yellow-700">{(item.netWeight || 0).toFixed(2)}g</strong></span>
-</div>
+                      <span>
+                        Gross{' '}
+                        <strong className="text-gray-800">
+                          {(item.grossWeight || 0).toFixed(2)}g
+                        </strong>
+                      </span>
+                      <span>
+                        Net{' '}
+                        <strong className="text-yellow-700">
+                          {(item.netWeight || 0).toFixed(2)}g
+                        </strong>
+                      </span>
+                    </div>
 
-{/* ADD THIS: Show Pre-Estimation if it exists */}
-{item.preEstimationGrossWeight && (
-  <div className="mt-1.5 inline-block text-[10px] bg-orange-50 text-orange-800 px-2 py-1 rounded border border-orange-100">
-    Pre-Est: <strong>{item.preEstimationGrossWeight.toFixed(2)}g</strong> ({item.preEstimationPurity || '—'})
-  </div>
-)}
+                    {/* Show Pre-Estimation if it exists */}
+                    {item.preEstimationGrossWeight && (
+                      <div className="mt-1.5 inline-block text-[10px] bg-orange-50 text-orange-800 px-2 py-1 rounded border border-orange-100">
+                        Pre-Est:{' '}
+                        <strong>
+                          {item.preEstimationGrossWeight.toFixed(2)}g
+                        </strong>{' '}
+                        ({item.preEstimationPurity || '—'})
+                      </div>
+                    )}
 
                     <div className="mt-2 flex items-center gap-1.5">
                       <span
@@ -617,92 +654,91 @@ const movementDocuments = useMemo(() => {
       </div>
 
       {/* Documents */}
-<div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6">
-  <h2 className="text-lg font-semibold text-gray-900 mb-4">Documents</h2>
+      <div className="bg-white rounded-2xl shadow-md border border-gray-100 p-6">
+        <h2 className="text-lg font-semibold text-gray-900 mb-4">Documents</h2>
 
-  {/* ─── Purchase Documents ─── */}
-  <div className="mb-5">
-    <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">
-      📋 Purchase Documents
-    </p>
-    <div className="flex flex-wrap gap-3">
-      {order.orderType === 'BRANCH_DIRECT' ? (
-        <>
-          <DocumentLink
-            label="Estimate Agreement"
-            url={order.estimateAgreementUrl}
-          />
-          <DocumentLink
-            label="Final Purchase Agreement"
-            url={order.purchaseAgreementUrl}
-          />
-        </>
-      ) : (
-        <>
-          <DocumentLink
-            label="Signed Receipt"
-            url={order.signedDocumentUrl}
-          />
-          <DocumentLink
-            label="Pledge Declaration"
-            url={order.pledgeDeclarationUrl}
-          />
-        </>
-      )}
-    </div>
-  </div>
+        {/* Purchase Documents */}
+        <div className="mb-5">
+          <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">
+            📋 Purchase Documents
+          </p>
+          <div className="flex flex-wrap gap-3">
+            {order.orderType === 'BRANCH_DIRECT' ? (
+              <>
+                <DocumentLink
+                  label="Estimate Agreement"
+                  url={order.estimateAgreementUrl}
+                />
+                <DocumentLink
+                  label="Final Purchase Agreement"
+                  url={order.purchaseAgreementUrl}
+                />
+              </>
+            ) : (
+              <>
+                <DocumentLink
+                  label="Signed Receipt"
+                  url={order.signedDocumentUrl}
+                />
+                <DocumentLink
+                  label="Pledge Declaration"
+                  url={order.pledgeDeclarationUrl}
+                />
+              </>
+            )}
+          </div>
+        </div>
 
-  {/* ─── Movement Documents ─── */}
-  {movementDocuments.length > 0 && (
-    <div className="mb-5">
-      <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">
-        🚚 Movement Documents ({movementDocuments.length})
-      </p>
-      <div className="flex flex-wrap gap-3">
-        {movementDocuments.map((doc, idx) => (
-          <a
-            key={idx}
-            href={doc.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`flex items-center gap-2 text-xs px-3 py-2 rounded-xl transition font-medium border ${
-              doc.type === 'transfer'
-                ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
-                : 'bg-green-50 border-green-200 text-green-800 hover:bg-green-100'
-            }`}
-          >
-            <DocumentTextIcon className="w-4 h-4" />
-            {doc.label}
-            <ArrowDownTrayIcon className="w-3.5 h-3.5" />
-          </a>
-        ))}
+        {/* Movement Documents */}
+        {movementDocuments.length > 0 && (
+          <div className="mb-5">
+            <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">
+              🚚 Movement Documents ({movementDocuments.length})
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {movementDocuments.map((doc, idx) => (
+                <a
+                  key={idx}
+                  href={doc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex items-center gap-2 text-xs px-3 py-2 rounded-xl transition font-medium border ${
+                    doc.type === 'transfer'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                      : 'bg-green-50 border-green-200 text-green-800 hover:bg-green-100'
+                  }`}
+                >
+                  <DocumentTextIcon className="w-4 h-4" />
+                  {doc.label}
+                  <ArrowDownTrayIcon className="w-3.5 h-3.5" />
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Receipt acknowledgment badge */}
+        {order.receiptAcknowledgedAt && (
+          <div className="mb-4 flex items-center gap-2 text-xs bg-green-50 border border-green-200 px-3 py-2 rounded-xl text-green-800">
+            <CheckCircleIcon className="w-4 h-4" />
+            Receipt acknowledged{' '}
+            {new Date(order.receiptAcknowledgedAt).toLocaleString()}
+          </div>
+        )}
+
+        {/* Pledge details */}
+        {order.isPledged && (
+          <div className="mt-4 bg-rose-50 border border-rose-200 rounded-xl p-3">
+            <p className="text-[10px] uppercase tracking-wider text-rose-700 font-semibold flex items-center gap-1">
+              <LockClosedIcon className="w-3.5 h-3.5" /> Pledged
+            </p>
+            <p className="text-sm text-gray-800 mt-1">
+              {order.pledgeBankName} • A/c {order.pledgeLoanAccountNo} • ₹
+              {(order.pledgeOutstandingAmount || 0).toFixed(2)}
+            </p>
+          </div>
+        )}
       </div>
-    </div>
-  )}
-
-  {/* ─── Receipt acknowledgment badge ─── */}
-  {order.receiptAcknowledgedAt && (
-    <div className="mb-4 flex items-center gap-2 text-xs bg-green-50 border border-green-200 px-3 py-2 rounded-xl text-green-800">
-      <CheckCircleIcon className="w-4 h-4" />
-      Receipt acknowledged{' '}
-      {new Date(order.receiptAcknowledgedAt).toLocaleString()}
-    </div>
-  )}
-
-  {/* ─── Pledge details ─── */}
-  {order.isPledged && (
-    <div className="mt-4 bg-rose-50 border border-rose-200 rounded-xl p-3">
-      <p className="text-[10px] uppercase tracking-wider text-rose-700 font-semibold flex items-center gap-1">
-        <LockClosedIcon className="w-3.5 h-3.5" /> Pledged
-      </p>
-      <p className="text-sm text-gray-800 mt-1">
-        {order.pledgeBankName} • A/c {order.pledgeLoanAccountNo} • ₹
-        {(order.pledgeOutstandingAmount || 0).toFixed(2)}
-      </p>
-    </div>
-  )}
-</div>
-       
 
       {/* Item pipeline modal */}
       <ItemPipelineModal
@@ -748,9 +784,7 @@ function ItemThumbStrip({
           <div
             key={item.id}
             className="relative group"
-            title={`${item.name}${
-              item.count > 1 ? ` ×${item.count}` : ''
-            }`}
+            title={`${item.name}${item.count > 1 ? ` ×${item.count}` : ''}`}
           >
             <button
               type="button"
@@ -758,20 +792,21 @@ function ItemThumbStrip({
                 e.stopPropagation();
                 onOpenPipeline(item.id);
               }}
-              className="block rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white"
+              className="relative block rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white"
               style={{ width: size, height: size }}
             >
               {first ? (
-                <img
+                <Image
                   src={first}
                   alt={item.name}
-                  className="w-full h-full object-cover"
+                  fill
+                  sizes={`${size}px`}
+                  className="object-cover"
                   draggable={false}
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center text-gray-300">
                   <PhotoIcon
-                    className="w-1/2 h-1/2"
                     style={{
                       width: size * 0.5,
                       height: size * 0.5,
@@ -854,4 +889,4 @@ function DocumentLink({ label, url }) {
       <ArrowDownTrayIcon className="w-3.5 h-3.5" />
     </a>
   );
-}   
+}

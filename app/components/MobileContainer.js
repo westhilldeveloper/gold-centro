@@ -1,19 +1,19 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
 import BottomNav from './BottomNav';
+
+// A store that reports false during SSR and true after hydration.
+// This replaces the "mounted" flag that was previously set in an effect.
+const subscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 export default function MobileContainer({ children }) {
   const path = usePathname();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
 
-  // Only run client-side after hydration
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  // During SSR and first client render, render a stable shell
   const isAdminPath = mounted && path?.startsWith('/admin');
   const isBranchPath = mounted && path?.startsWith('/branch');
   const isAgentPath = mounted && path?.startsWith('/agent');

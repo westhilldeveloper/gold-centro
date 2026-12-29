@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -24,12 +24,12 @@ export default function AgentsPage() {
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAgent, setEditingAgent] = useState(null); // null = create mode
-  const [formData, setFormData] = useState({ name: '', phone: '', password: '',branchId: '', });
+  const [formData, setFormData] = useState({ name: '', phone: '', password: '', branchId: '' });
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState({});
 
-  // ---- Fetch agents ----
-  const fetchAgents = async () => {
+  // ---- Fetch agents (async, state updates happen after await) ----
+  const fetchAgents = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/agents');
       const data = await res.json();
@@ -41,16 +41,43 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
+  // ---- Initial load: agents + branches ----
   useEffect(() => {
-  fetch('/api/admin/branches')
-    .then((r) => r.json())
-    .then((d) => { if (d.success) setBranches(d.branches); });
-}, []);
+    let cancelled = false;
 
-  useEffect(() => {
-    fetchAgents();
+    const loadInitialData = async () => {
+      // Fetch branches
+      try {
+        const res = await fetch('/api/admin/branches');
+        const data = await res.json();
+        if (!cancelled && data.success) setBranches(data.branches);
+      } catch {
+        // ignore branch fetch errors (optional data)
+      }
+
+      // Fetch agents
+      try {
+        const res = await fetch('/api/admin/agents');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to fetch agents');
+        if (!cancelled) setAgents(data.agents);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+          toast.error(err.message);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ---- Filter ----
@@ -66,22 +93,22 @@ export default function AgentsPage() {
 
   // ---- Open create modal ----
   const openCreateModal = () => {
-  setEditingAgent(null);
-  setFormData({ name: '', phone: '', password: '', branchId: '' });
-  setModalOpen(true);
-};
+    setEditingAgent(null);
+    setFormData({ name: '', phone: '', password: '', branchId: '' });
+    setModalOpen(true);
+  };
 
   // ---- Open edit modal ----
   const openEditModal = (agent) => {
-  setEditingAgent(agent);
-  setFormData({
-    name: agent.name,
-    phone: agent.phone,
-    password: '',
-    branchId: agent.branchId || '',   // ← ADD
-  });
-  setModalOpen(true);
-};
+    setEditingAgent(agent);
+    setFormData({
+      name: agent.name,
+      phone: agent.phone,
+      password: '',
+      branchId: agent.branchId || '',
+    });
+    setModalOpen(true);
+  };
 
   // ---- Submit (create or update) ----
   const handleSubmit = async (e) => {
@@ -228,14 +255,14 @@ export default function AgentsPage() {
                       </td>
                       <td className="py-4 px-5 text-gray-700">{agent.phone}</td>
                       <td className="py-4 px-5 text-gray-700">
-  {agent.branch ? (
-    <span className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full font-medium">
-      {agent.branch.name}
-    </span>
-  ) : (
-    <span className="text-gray-400 italic text-sm">Not assigned</span>
-  )}
-</td>
+                        {agent.branch ? (
+                          <span className="inline-flex items-center gap-1 text-xs bg-blue-100 text-blue-700 px-2.5 py-1 rounded-full font-medium">
+                            {agent.branch.name}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400 italic text-sm">Not assigned</span>
+                        )}
+                      </td>
                       <td className="py-4 px-5">
                         <span className="inline-flex items-center gap-1 text-sm text-gray-600">
                           <ClipboardDocumentListIcon className="w-4 h-4" />
@@ -297,8 +324,8 @@ export default function AgentsPage() {
                           <PhoneIcon className="w-3 h-3" /> {agent.phone}
                         </p>
                         {agent.branch && (
-  <p className="text-xs text-blue-600 mt-1">🏢 {agent.branch.name}</p>
-)}
+                          <p className="text-xs text-blue-600 mt-1">🏢 {agent.branch.name}</p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -406,20 +433,20 @@ export default function AgentsPage() {
                 </div>
 
                 <div>
-  <label className="block text-sm font-medium text-gray-700 mb-1">
-    Branch <span className="text-gray-400 text-xs">(optional)</span>
-  </label>
-  <select
-    value={formData.branchId}
-    onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
-    className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 focus:ring-2 focus:ring-yellow-200 outline-none transition"
-  >
-    <option value="">Not Assigned</option>
-    {branches.map((b) => (
-      <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
-    ))}
-  </select>
-</div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Branch <span className="text-gray-400 text-xs">(optional)</span>
+                  </label>
+                  <select
+                    value={formData.branchId}
+                    onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
+                    className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 focus:ring-2 focus:ring-yellow-200 outline-none transition"
+                  >
+                    <option value="">Not Assigned</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                    ))}
+                  </select>
+                </div>
 
                 <div className="flex gap-3 pt-2">
                   <button

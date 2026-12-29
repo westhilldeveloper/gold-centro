@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import Image from 'next/image';
 import toast from 'react-hot-toast';
 import {
   PlusIcon,
@@ -43,7 +44,10 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
   const [rate, setRate] = useState(null);
   const [paymentMode, setPaymentMode] = useState(order.paymentMode || 'CASH');
   const [price, setPrice] = useState('');
+  // Ref keeps the "user has typed a price" intent for the auto-fill effect;
+  // state drives the Reset button UI (refs must not be read in render).
   const priceTouchedRef = useRef(false);
+  const [priceTouched, setPriceTouched] = useState(false);
 
   const [items, setItems] = useState(
     order.items?.length > 0
@@ -84,12 +88,23 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
   }
 
   useEffect(() => {
-    fetch('/api/rates/current')
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success) setRate(d.rate);
-      })
-      .catch(() => {});
+    let cancelled = false;
+
+    const loadRates = async () => {
+      try {
+        const r = await fetch('/api/rates/current');
+        const d = await r.json();
+        if (!cancelled && d.success) setRate(d.rate);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    loadRates();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ---- Helpers ----
@@ -138,10 +153,6 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
     setPrice(suggestedOffer > 0 ? suggestedOffer.toFixed(2) : '');
   }, [suggestedOffer]);
 
-  useEffect(() => {
-    priceTouchedRef.current = false;
-  }, [orderId]);
-
   const addItem = () => setItems((prev) => [...prev, emptyItem()]);
   const removeItem = (index) => setItems((prev) => prev.filter((_, i) => i !== index));
   const updateItem = (index, patch) =>
@@ -175,26 +186,51 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
     agentOffer: num(price),
   });
 
+  // Keep the latest buildDocOrder + isPledged in refs so the download effect
+  // doesn't re-run when form fields change — it should only trigger on
+  // showPostEstimation flips.
+  const buildDocOrderRef = useRef(buildDocOrder);
+  const isPledgedRef = useRef(isPledged);
+  useEffect(() => {
+    buildDocOrderRef.current = buildDocOrder;
+    isPledgedRef.current = isPledged;
+  });
+
   useEffect(() => {
     if (!showPostEstimation) return;
+    let cancelled = false;
+
     const run = async () => {
       await new Promise((r) => requestAnimationFrame(r));
-      if (!postEstimationRef.current) return;
+      if (cancelled || !postEstimationRef.current) return;
       setDownloading(true);
       try {
-        await downloadPostEstimation(postEstimationRef.current, buildDocOrder());
-        toast.success(
-          isPledged ? 'Pledged Post-Estimation downloaded' : 'Post-Estimation downloaded'
+        await downloadPostEstimation(
+          postEstimationRef.current,
+          buildDocOrderRef.current()
         );
+        if (!cancelled) {
+          toast.success(
+            isPledgedRef.current
+              ? 'Pledged Post-Estimation downloaded'
+              : 'Post-Estimation downloaded'
+          );
+        }
       } catch (err) {
-        toast.error('Download failed: ' + err.message);
+        if (!cancelled) toast.error('Download failed: ' + err.message);
       } finally {
-        setDownloading(false);
-        setShowPostEstimation(false);
+        if (!cancelled) {
+          setDownloading(false);
+          setShowPostEstimation(false);
+        }
       }
     };
+
     run();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    return () => {
+      cancelled = true;
+    };
   }, [showPostEstimation]);
 
   const handleDownload = () => {
@@ -283,7 +319,8 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
           </span>
         </label>
         <p className="text-[10px] text-gray-500">
-          Tick if the customer's gold is currently pledged. Enables the pledged-release clause in the Post-Estimation document.
+          Tick if the customer&apos;s gold is currently pledged. Enables the
+          pledged-release clause in the Post-Estimation document.
         </p>
 
         {isPledged && (
@@ -400,14 +437,16 @@ export default function OfferForm({ orderId, order, onSendOffer, sending }) {
             value={price}
             onChange={(e) => {
               priceTouchedRef.current = true;
+              setPriceTouched(true);
               setPrice(e.target.value);
             }}
             className="w-full border-2 border-yellow-300 rounded-lg px-3 py-2 text-sm font-semibold focus:border-yellow-500 outline-none"
           />
-          {priceTouchedRef.current && (
+          {priceTouched && (
             <button
               onClick={() => {
                 priceTouchedRef.current = false;
+                setPriceTouched(false);
                 setPrice(suggestedOffer.toFixed(2));
               }}
               className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-blue-600 hover:text-blue-800 font-medium bg-white px-2"
@@ -593,10 +632,12 @@ function ItemRow({ item, index, total, availableKarats, rates, computeNet, onUpd
         <div className="flex items-center gap-2 flex-wrap">
           {(item.imageUrls || []).map((url, i) => (
             <div key={url} className="relative w-16 h-16">
-              <img
+              <Image
                 src={url}
                 alt={`item-${index}-${i}`}
-                className="w-16 h-16 object-cover rounded-lg border border-gray-200"
+                fill
+                sizes="64px"
+                className="object-cover rounded-lg border border-gray-200"
               />
               <button
                 onClick={() => removeImage(url)}

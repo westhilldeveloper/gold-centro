@@ -1,9 +1,9 @@
-// D:\gold-centro\app\api\orders\my-orders\route.js
 'use client';
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { QRCodeSVG as QRCode } from 'qrcode.react';
 import { motion } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
@@ -59,80 +59,105 @@ export default function OrdersPage() {
   }, [user, router]);
 
   useEffect(() => {
-  if (!user?.id) return;
+    if (!user?.id) return;
 
-  const socket = getSocket();
+    const socket = getSocket();
 
-  // Join customer's personal room
-  const joinCustomerRoom = () => {
-    socket.emit('join-room', `customer:${user.id}`);
-    console.log(`📥 Customer joined room: customer:${user.id}`);
-  };
+    // Join customer's personal room
+    const joinCustomerRoom = () => {
+      socket.emit('join-room', `customer:${user.id}`);
+      console.log(`📥 Customer joined room: customer:${user.id}`);
+    };
 
-  if (socket.connected) joinCustomerRoom();
-  socket.on('connect', joinCustomerRoom);
+    if (socket.connected) joinCustomerRoom();
+    socket.on('connect', joinCustomerRoom);
 
-  // 🔥 Single event that updates both lists
-  socket.on('order-updated', (updatedOrder) => {
-    console.log('🔔 order-updated received:', updatedOrder.id, updatedOrder.status);
+    // Single event that updates both lists
+    socket.on('order-updated', (updatedOrder) => {
+      console.log(
+        '🔔 order-updated received:',
+        updatedOrder.id,
+        updatedOrder.status
+      );
 
-    // Update or insert into the full orders list
-    setOrders((prev) => {
-      const exists = prev.some((o) => o.id === updatedOrder.id);
-      return exists
-        ? prev.map((o) => (o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o))
-        : [updatedOrder, ...prev];
-    });
-
-    // Route it into / out of the "Pending Your Decision" section
-    if (updatedOrder.status === 'CUSTOMER_PENDING_ACCEPTANCE') {
-      setPendingAcceptance((prev) => {
+      // Update or insert into the full orders list
+      setOrders((prev) => {
         const exists = prev.some((o) => o.id === updatedOrder.id);
         return exists
-          ? prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+          ? prev.map((o) =>
+              o.id === updatedOrder.id ? { ...o, ...updatedOrder } : o
+            )
           : [updatedOrder, ...prev];
       });
-      toast.success('📨 New offer received! Check your pending decisions.');
-    } else {
-      // No longer pending → remove from pending list
-      setPendingAcceptance((prev) => prev.filter((o) => o.id !== updatedOrder.id));
-    }
-  });
 
-  return () => {
-    socket.off('connect', joinCustomerRoom);
-    socket.off('order-updated');
-  };
-}, [user]);
+      // Route it into / out of the "Pending Your Decision" section
+      if (updatedOrder.status === 'CUSTOMER_PENDING_ACCEPTANCE') {
+        setPendingAcceptance((prev) => {
+          const exists = prev.some((o) => o.id === updatedOrder.id);
+          return exists
+            ? prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+            : [updatedOrder, ...prev];
+        });
+        toast.success(
+          '📨 New offer received! Check your pending decisions.'
+        );
+      } else {
+        // No longer pending → remove from pending list
+        setPendingAcceptance((prev) =>
+          prev.filter((o) => o.id !== updatedOrder.id)
+        );
+      }
+    });
+
+    return () => {
+      socket.off('connect', joinCustomerRoom);
+      socket.off('order-updated');
+    };
+  }, [user]);
 
   const handleCustomerDecision = async (orderId, action, comment) => {
-  setAccepting((prev) => ({ ...prev, [orderId]: true }));
-  try {
-    const res = await fetch('/api/orders/customer-accept', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId, customerId: user.id, action, comment }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed');
-    toast.success(action === 'accept' ? '✅ You accepted the offer!' : '❌ You rejected the offer.');
+    setAccepting((prev) => ({ ...prev, [orderId]: true }));
+    try {
+      const res = await fetch('/api/orders/customer-accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId,
+          customerId: user.id,
+          action,
+          comment,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed');
+      toast.success(
+        action === 'accept'
+          ? '✅ You accepted the offer!'
+          : '❌ You rejected the offer.'
+      );
 
-    setPendingAcceptance((prev) => prev.filter((o) => o.id !== orderId));
-    setReceiptOrder(null);            // ✅ close modal
+      setPendingAcceptance((prev) => prev.filter((o) => o.id !== orderId));
+      setReceiptOrder(null); // close modal
 
-    const refresh = await fetch(`/api/orders/my-orders?userId=${user.id}`);
-    const refreshData = await refresh.json();
-    if (refreshData.success) setOrders(refreshData.orders);
-  } catch (err) {
-    toast.error('❌ ' + err.message);
-  } finally {
-    setAccepting((prev) => ({ ...prev, [orderId]: false }));
-  }
-};
+      const refresh = await fetch(`/api/orders/my-orders?userId=${user.id}`);
+      const refreshData = await refresh.json();
+      if (refreshData.success) setOrders(refreshData.orders);
+    } catch (err) {
+      toast.error('❌ ' + err.message);
+    } finally {
+      setAccepting((prev) => ({ ...prev, [orderId]: false }));
+    }
+  };
 
   if (!user) return null;
-  if (loading) return <div className="min-h-screen p-6 text-center text-gray-500">Loading orders...</div>;
-  if (error) return <div className="min-h-screen p-6 text-red-500">{error}</div>;
+  if (loading)
+    return (
+      <div className="min-h-screen p-6 text-center text-gray-500">
+        Loading orders...
+      </div>
+    );
+  if (error)
+    return <div className="min-h-screen p-6 text-red-500">{error}</div>;
 
   const statusColors = {
     DRAFT: 'bg-gray-200 text-gray-700',
@@ -162,35 +187,50 @@ export default function OrdersPage() {
             </h2>
             <div className="space-y-4">
               {pendingAcceptance.map((order) => (
-                <div key={order.id} className="bg-white rounded-2xl shadow-lg p-6 border-l-4 border-indigo-500">
+                <div
+                  key={order.id}
+                  className="bg-white rounded-2xl shadow-lg p-6 border-l-4 border-indigo-500"
+                >
                   <div className="flex flex-col md:flex-row justify-between gap-4">
                     <div>
-                      <p className="font-mono text-sm text-gray-500">#{order.id.slice(-8)}</p>
-                      <p className="text-sm text-gray-500">Agent: {order.agent?.name || 'N/A'}</p>
-                      <p className="text-sm">Weight: {order.weight}g ({order.purity})</p>
+                      <p className="font-mono text-sm text-gray-500">
+                        #{order.id.slice(-8)}
+                      </p>
+                      <p className="text-sm text-gray-500">
+                        Agent: {order.agent?.name || 'N/A'}
+                      </p>
+                      <p className="text-sm">
+                        Weight: {order.weight}g ({order.purity})
+                      </p>
                       <p className="text-lg font-bold text-green-600 mt-1">
                         Final Price: ₹{order.finalPrice?.toFixed(2)}
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-3 items-center">
-  <button
-    onClick={() => setReceiptOrder(order)}
-    className="bg-gradient-to-r from-yellow-400 to-amber-500 text-black px-6 py-2 rounded-xl font-semibold transition flex items-center gap-1"
-  >
-    📄 View Receipt & Accept
-  </button>
-  <button
-    onClick={() => {
-      const reason = prompt('Why are you rejecting this offer? (optional)');
-      handleCustomerDecision(order.id, 'reject', reason || 'Customer rejected');
-    }}
-    disabled={!!accepting[order.id]}
-    className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-xl font-semibold transition disabled:opacity-50 flex items-center gap-1"
-  >
-    <XCircleIcon className="w-5 h-5" />
-    Reject
-  </button>
-</div>
+                      <button
+                        onClick={() => setReceiptOrder(order)}
+                        className="bg-gradient-to-r from-yellow-400 to-amber-500 text-black px-6 py-2 rounded-xl font-semibold transition flex items-center gap-1"
+                      >
+                        📄 View Receipt &amp; Accept
+                      </button>
+                      <button
+                        onClick={() => {
+                          const reason = prompt(
+                            'Why are you rejecting this offer? (optional)'
+                          );
+                          handleCustomerDecision(
+                            order.id,
+                            'reject',
+                            reason || 'Customer rejected'
+                          );
+                        }}
+                        disabled={!!accepting[order.id]}
+                        className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-xl font-semibold transition disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <XCircleIcon className="w-5 h-5" />
+                        Reject
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -199,19 +239,29 @@ export default function OrdersPage() {
         )}
 
         {/* All Orders */}
-        <h2 className="text-xl font-semibold text-gray-700 mb-3">Order History</h2>
+        <h2 className="text-xl font-semibold text-gray-700 mb-3">
+          Order History
+        </h2>
         {orders.length === 0 ? (
           <div className="bg-white rounded-xl shadow-md p-8 text-center text-gray-500">
             No orders found. <br />
-            <a href="/" className="text-yellow-600 underline hover:text-yellow-700">
+            <Link
+              href="/"
+              className="text-yellow-600 underline hover:text-yellow-700"
+            >
               Sell your gold now
-            </a>
+            </Link>
           </div>
         ) : (
           <div className="space-y-4">
             {orders.map((order) => {
-              const qrData = JSON.stringify({ orderId: order.id, secret: order.qrSecret });
-              const statusLabel = order.status.replace('_', ' ').toLowerCase();
+              const qrData = JSON.stringify({
+                orderId: order.id,
+                secret: order.qrSecret,
+              });
+              const statusLabel = order.status
+                .replace('_', ' ')
+                .toLowerCase();
 
               return (
                 <motion.div
@@ -227,7 +277,11 @@ export default function OrdersPage() {
                       <span className="font-mono text-sm text-gray-600 font-semibold">
                         #{order.id.slice(-8)}
                       </span>
-                      <span className={`text-xs px-2 py-1 rounded-full ${statusColors[order.status] || defaultStatusColor}`}>
+                      <span
+                        className={`text-xs px-2 py-1 rounded-full ${
+                          statusColors[order.status] || defaultStatusColor
+                        }`}
+                      >
                         {statusLabel}
                       </span>
                     </div>
@@ -243,7 +297,11 @@ export default function OrdersPage() {
                         <motion.div
                           initial={{ scale: 0.9, opacity: 0 }}
                           animate={{ scale: 1, opacity: 1 }}
-                          transition={{ delay: 0.1, type: 'spring', stiffness: 200 }}
+                          transition={{
+                            delay: 0.1,
+                            type: 'spring',
+                            stiffness: 200,
+                          }}
                           className="bg-white p-5 rounded-2xl shadow-lg border-2 border-yellow-200 hover:border-yellow-400 transition-colors"
                         >
                           <QRCode
@@ -268,13 +326,19 @@ export default function OrdersPage() {
                   <div className="px-6 pb-6">
                     <div className="grid grid-cols-2 gap-y-2 text-sm max-w-md mx-auto">
                       <span className="text-gray-500">Weight:</span>
-                      <span className="font-medium text-right">{order.weight}g</span>
+                      <span className="font-medium text-right">
+                        {order.weight}g
+                      </span>
 
                       <span className="text-gray-500">Purity:</span>
-                      <span className="font-medium text-right">{order.purity}</span>
+                      <span className="font-medium text-right">
+                        {order.purity}
+                      </span>
 
                       <span className="text-gray-500">Estimated:</span>
-                      <span className="font-medium text-right">₹{order.estimatedTotal?.toFixed(2)}</span>
+                      <span className="font-medium text-right">
+                        ₹{order.estimatedTotal?.toFixed(2)}
+                      </span>
 
                       {order.finalPrice && (
                         <>
@@ -307,18 +371,22 @@ export default function OrdersPage() {
                         <ClipboardIcon className="w-4 h-4" /> Copy ID
                       </button>
 
-                      {['CUSTOMER_PENDING_ACCEPTANCE', 'COMPLETED'].includes(order.status) && (
-  <button
-    onClick={() => setReceiptOrder(order)}
-    className="text-xs text-green-600 hover:text-green-800 flex items-center gap-1"
-  >
-    📄 View Receipt
-  </button>
-)}
+                      {[
+                        'CUSTOMER_PENDING_ACCEPTANCE',
+                        'COMPLETED',
+                      ].includes(order.status) && (
+                        <button
+                          onClick={() => setReceiptOrder(order)}
+                          className="text-xs text-green-600 hover:text-green-800 flex items-center gap-1"
+                        >
+                          📄 View Receipt
+                        </button>
+                      )}
 
                       {order.status === 'OTP_VERIFIED' && (
                         <span className="text-xs text-yellow-600 flex items-center gap-1">
-                          <ClockIcon className="w-4 h-4" /> Awaiting agent assignment
+                          <ClockIcon className="w-4 h-4" /> Awaiting agent
+                          assignment
                         </span>
                       )}
                       {order.status === 'COMPLETED' && (
@@ -345,15 +413,15 @@ export default function OrdersPage() {
         )}
       </div>
       <ReceiptModal
-  isOpen={!!receiptOrder}
-  onClose={() => setReceiptOrder(null)}
-  order={receiptOrder}
-  mode="customer"
-  accepting={receiptOrder ? !!accepting[receiptOrder.id] : false}
-  onAccept={() => {
-    if (receiptOrder) handleCustomerDecision(receiptOrder.id, 'accept');
-  }}
-/>
+        isOpen={!!receiptOrder}
+        onClose={() => setReceiptOrder(null)}
+        order={receiptOrder}
+        mode="customer"
+        accepting={receiptOrder ? !!accepting[receiptOrder.id] : false}
+        onAccept={() => {
+          if (receiptOrder) handleCustomerDecision(receiptOrder.id, 'accept');
+        }}
+      />
       <Toaster position="top-center" />
     </div>
   );

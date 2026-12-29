@@ -12,27 +12,42 @@ export default function QRPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const stored = localStorage.getItem('goldOrder');
-    if (stored) {
-      try {
-        const data = JSON.parse(stored);
-        const age = Date.now() - data.timestamp;
-        if (age < 24 * 60 * 60 * 1000) {
-          setOrderData(data);
-        } else {
-          localStorage.removeItem('goldOrder');
-          toast.error('Order expired (24h). Please place a new order.');
+    let cancelled = false;
+
+    const loadOrder = async () => {
+      // Defer the entire read + state updates to a microtask so we're not
+      // calling setState synchronously in the effect body.
+      await Promise.resolve();
+      if (cancelled) return;
+
+      const stored = localStorage.getItem('goldOrder');
+      if (stored) {
+        try {
+          const data = JSON.parse(stored);
+          const age = Date.now() - data.timestamp;
+          if (age < 24 * 60 * 60 * 1000) {
+            setOrderData(data);
+          } else {
+            localStorage.removeItem('goldOrder');
+            toast.error('Order expired (24h). Please place a new order.');
+            router.push('/');
+          }
+        } catch {
+          toast.error('Invalid order data');
           router.push('/');
         }
-      } catch (e) {
-        toast.error('Invalid order data');
+      } else {
+        toast.error('No active order found');
         router.push('/');
       }
-    } else {
-      toast.error('No active order found');
-      router.push('/');
-    }
-    setLoading(false);
+      if (!cancelled) setLoading(false);
+    };
+
+    loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   if (loading) {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react'; // Removed useMemo
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -13,7 +13,10 @@ import {
   PhoneIcon,
   StarIcon,
   ChartBarIcon,
-  ClipboardDocumentListIcon,ScaleIcon,BanknotesIcon, ArrowDownTrayIcon,
+  ClipboardDocumentListIcon,
+  ScaleIcon,
+  BanknotesIcon,
+  ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline';
 
 // --- helpers ---
@@ -34,14 +37,18 @@ const downloadCSV = (data, filename) => {
   const headers = Object.keys(data[0]);
   const csvContent = [
     headers.join(','),
-    ...data.map(row => headers.map(header => {
-      let cell = row[header] === null || row[header] === undefined ? '' : row[header];
-      cell = cell.toString().replace(/"/g, '""'); // escape quotes
-      if (cell.includes(',') || cell.includes('\n') || cell.includes('"')) {
-        cell = `"${cell}"`;
-      }
-      return cell;
-    }).join(','))
+    ...data.map((row) =>
+      headers
+        .map((header) => {
+          let cell = row[header] === null || row[header] === undefined ? '' : row[header];
+          cell = cell.toString().replace(/"/g, '""'); // escape quotes
+          if (cell.includes(',') || cell.includes('\n') || cell.includes('"')) {
+            cell = `"${cell}"`;
+          }
+          return cell;
+        })
+        .join(',')
+    ),
   ].join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -61,12 +68,20 @@ export default function BranchesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({
-    name: '', code: '', address: '', city: '', state: '', pincode: '', phone: '', isHeadOffice: false,
+    name: '',
+    code: '',
+    address: '',
+    city: '',
+    state: '',
+    pincode: '',
+    phone: '',
+    isHeadOffice: false,
   });
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState({});
 
-  const fetchBranches = async () => {
+  // ---- Fetch branches (async, state updates happen after await) ----
+  const fetchBranches = useCallback(async () => {
     try {
       const res = await fetch('/api/admin/branches', { credentials: 'include' });
       const text = await res.text();
@@ -74,69 +89,117 @@ export default function BranchesPage() {
       if (!res.ok || !data.success) {
         throw new Error(data.error || `Failed to load branches (HTTP ${res.status})`);
       }
-      
+
       setBranches(data.branches);
-      
-      // ─── NEW: Capture the backend grandTotal ───
+
+      // Capture the backend grandTotal
       if (data.grandTotal) {
         setGrandTotal(data.grandTotal);
       }
-      
     } catch (err) {
       console.error('[branches GET]', err);
       toast.error(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { fetchBranches(); }, []);
+  // ---- Initial load ----
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInitialData = async () => {
+      try {
+        const res = await fetch('/api/admin/branches', { credentials: 'include' });
+        const text = await res.text();
+        const data = text ? JSON.parse(text) : {};
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || `Failed to load branches (HTTP ${res.status})`);
+        }
+
+        if (!cancelled) {
+          setBranches(data.branches);
+          if (data.grandTotal) setGrandTotal(data.grandTotal);
+        }
+      } catch (err) {
+        console.error('[branches GET]', err);
+        if (!cancelled) toast.error(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Download everything
   const downloadFullReport = () => {
     const totalRow = {
       'Branch Name': '--- GRAND TOTAL ---',
       'Branch Code': '',
-      'Orders': grandTotal.orders,
+      Orders: grandTotal.orders,
       'Weight (g)': grandTotal.weight.toFixed(2),
       'Amount (INR)': grandTotal.amount,
     };
-    
-    const branchRows = branches.map(b => ({
+
+    const branchRows = branches.map((b) => ({
       'Branch Name': b.name,
       'Branch Code': b.code,
-      'Orders': b.sell?.orders || 0,
+      Orders: b.sell?.orders || 0,
       'Weight (g)': (b.sell?.weight || 0).toFixed(2),
       'Amount (INR)': b.sell?.amount || 0,
     }));
 
     // Combine into one file
-    downloadCSV([totalRow, ...branchRows], `Full_Sales_Report_${new Date().toISOString().split('T')[0]}.csv`);
+    downloadCSV(
+      [totalRow, ...branchRows],
+      `Full_Sales_Report_${new Date().toISOString().split('T')[0]}.csv`
+    );
   };
 
   // Download just one branch
   const downloadBranchReport = (b) => {
-    const data = [{
-      'Branch Name': b.name,
-      'Branch Code': b.code,
-      'Orders': b.sell?.orders || 0,
-      'Weight (g)': (b.sell?.weight || 0).toFixed(2),
-      'Amount (INR)': b.sell?.amount || 0,
-    }];
+    const data = [
+      {
+        'Branch Name': b.name,
+        'Branch Code': b.code,
+        Orders: b.sell?.orders || 0,
+        'Weight (g)': (b.sell?.weight || 0).toFixed(2),
+        'Amount (INR)': b.sell?.amount || 0,
+      },
+    ];
     downloadCSV(data, `${b.name}_Sales_Report_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   const openCreate = () => {
     setEditing(null);
-    setForm({ name: '', code: '', address: '', city: '', state: '', pincode: '', phone: '', isHeadOffice: false });
+    setForm({
+      name: '',
+      code: '',
+      address: '',
+      city: '',
+      state: '',
+      pincode: '',
+      phone: '',
+      isHeadOffice: false,
+    });
     setModalOpen(true);
   };
 
   const openEdit = (b) => {
     setEditing(b);
     setForm({
-      name: b.name, code: b.code, address: b.address || '', city: b.city || '',
-      state: b.state || '', pincode: b.pincode || '', phone: b.phone || '',
+      name: b.name,
+      code: b.code,
+      address: b.address || '',
+      city: b.city || '',
+      state: b.state || '',
+      pincode: b.pincode || '',
+      phone: b.phone || '',
       isHeadOffice: b.isHeadOffice,
     });
     setModalOpen(true);
@@ -144,7 +207,10 @@ export default function BranchesPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.code) { toast.error('Name and code are required'); return; }
+    if (!form.name || !form.code) {
+      toast.error('Name and code are required');
+      return;
+    }
     setSubmitting(true);
     try {
       const url = editing ? `/api/admin/branches/${editing.id}` : '/api/admin/branches';
@@ -182,7 +248,13 @@ export default function BranchesPage() {
     }
   };
 
-  if (loading) return <div className="flex items-center justify-center h-64"><div className="w-10 h-10 border-4 border-yellow-500 border-t-transparent rounded-full animate-spin" /></div>;
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="w-10 h-10 border-4 border-yellow-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -233,7 +305,6 @@ export default function BranchesPage() {
               <ClipboardDocumentListIcon className="w-4 h-4" /> Orders
             </div>
             <p className="text-2xl font-bold mt-1">
-              {/* Changed to grandTotal */}
               {(grandTotal.orders || 0).toLocaleString('en-IN')}
             </p>
             <p className="text-xs text-gray-400 mt-0.5">completed sales</p>
@@ -243,10 +314,7 @@ export default function BranchesPage() {
             <div className="flex items-center gap-2 text-yellow-400 text-xs font-medium uppercase tracking-wider">
               <ScaleIcon className="w-4 h-4" /> Weight
             </div>
-            <p className="text-2xl font-bold mt-1">
-              {/* Changed to grandTotal */}
-              {formatWeight(grandTotal.weight)}
-            </p>
+            <p className="text-2xl font-bold mt-1">{formatWeight(grandTotal.weight)}</p>
             <p className="text-xs text-gray-400 mt-0.5">total gold sold by customers</p>
           </div>
 
@@ -254,10 +322,7 @@ export default function BranchesPage() {
             <div className="flex items-center gap-2 text-yellow-400 text-xs font-medium uppercase tracking-wider">
               <BanknotesIcon className="w-4 h-4" /> Amount
             </div>
-            <p className="text-2xl font-bold mt-1">
-              {/* Changed to grandTotal */}
-              {formatINR(grandTotal.amount)}
-            </p>
+            <p className="text-2xl font-bold mt-1">{formatINR(grandTotal.amount)}</p>
             <p className="text-xs text-gray-400 mt-0.5">total paid to customers</p>
           </div>
         </div>
@@ -290,17 +355,20 @@ export default function BranchesPage() {
                 {b.address && (
                   <p className="flex items-start gap-1.5">
                     <MapPinIcon className="w-4 h-4 mt-0.5 text-gray-400 flex-shrink-0" />
-                    {b.address}{b.city ? `, ${b.city}` : ''}{b.pincode ? ` - ${b.pincode}` : ''}
+                    {b.address}
+                    {b.city ? `, ${b.city}` : ''}
+                    {b.pincode ? ` - ${b.pincode}` : ''}
                   </p>
                 )}
                 {b.phone && (
                   <p className="flex items-center gap-1.5">
-                    <PhoneIcon className="w-4 h-4 text-gray-400" />{b.phone}
+                    <PhoneIcon className="w-4 h-4 text-gray-400" />
+                    {b.phone}
                   </p>
                 )}
               </div>
 
-              {/* Counts row — unchanged */}
+              {/* Counts row */}
               <div className="mt-4 pt-3 border-t border-gray-100 grid grid-cols-3 gap-2 text-center">
                 <div>
                   <p className="text-xs text-gray-500">Agents</p>
@@ -331,14 +399,17 @@ export default function BranchesPage() {
               </div>
 
               <div className="mt-4 flex justify-end gap-2">
-                <button 
-                  onClick={() => downloadBranchReport(b)} 
+                <button
+                  onClick={() => downloadBranchReport(b)}
                   className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
                   title="Download Branch Report"
                 >
                   <ArrowDownTrayIcon className="w-5 h-5" />
                 </button>
-                <button onClick={() => openEdit(b)} className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                <button
+                  onClick={() => openEdit(b)}
+                  className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg"
+                >
                   <PencilSquareIcon className="w-5 h-5" />
                 </button>
                 <button
@@ -346,9 +417,11 @@ export default function BranchesPage() {
                   disabled={deleting[b.id]}
                   className="p-2 text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50"
                 >
-                  {deleting[b.id]
-                    ? <div className="w-5 h-5 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
-                    : <TrashIcon className="w-5 h-5" />}
+                  {deleting[b.id] ? (
+                    <div className="w-5 h-5 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                  ) : (
+                    <TrashIcon className="w-5 h-5" />
+                  )}
                 </button>
               </div>
             </motion.div>
@@ -356,77 +429,139 @@ export default function BranchesPage() {
         </div>
       )}
 
-      {/* Modal unchanged... */}
+      {/* Modal */}
       <AnimatePresence>
         {modalOpen && (
           <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
             onClick={() => setModalOpen(false)}
           >
             <motion.div
-              initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
               transition={{ type: 'spring', damping: 20 }}
               className="bg-white rounded-3xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="sticky top-0 bg-white px-6 py-4 border-b border-gray-100 flex justify-between items-center">
                 <h2 className="text-xl font-bold">{editing ? 'Edit Branch' : 'Add Branch'}</h2>
-                <button onClick={() => setModalOpen(false)} className="text-gray-400 hover:text-gray-600">
+                <button
+                  onClick={() => setModalOpen(false)}
+                  className="text-gray-400 hover:text-gray-600"
+                >
                   <XMarkIcon className="w-6 h-6" />
                 </button>
               </div>
               <form onSubmit={handleSubmit} className="p-6 space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Branch Name *</label>
-                    <input type="text" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Branch Name *
+                    </label>
+                    <input
+                      type="text"
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      required
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Branch Code *</label>
-                    <input type="text" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} required
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Branch Code *
+                    </label>
+                    <input
+                      type="text"
+                      value={form.code}
+                      onChange={(e) => setForm({ ...form, code: e.target.value })}
+                      required
                       placeholder="BLR-001"
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none font-mono" />
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none font-mono"
+                    />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                    <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <input
+                      type="tel"
+                      value={form.phone}
+                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                   <div className="col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
-                    <input type="text" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })}
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <input
+                      type="text"
+                      value={form.address}
+                      onChange={(e) => setForm({ ...form, address: e.target.value })}
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">City</label>
-                    <input type="text" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })}
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <input
+                      type="text"
+                      value={form.city}
+                      onChange={(e) => setForm({ ...form, city: e.target.value })}
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Pincode</label>
-                    <input type="text" value={form.pincode} onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <input
+                      type="text"
+                      value={form.pincode}
+                      onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                   <div className="col-span-2">
                     <label className="block text-sm font-medium text-gray-700 mb-1">State</label>
-                    <input type="text" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })}
-                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none" />
+                    <input
+                      type="text"
+                      value={form.state}
+                      onChange={(e) => setForm({ ...form, state: e.target.value })}
+                      className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
+                    />
                   </div>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={form.isHeadOffice} onChange={(e) => setForm({ ...form, isHeadOffice: e.target.checked })}
-                    className="w-4 h-4 accent-yellow-500" />
+                  <input
+                    type="checkbox"
+                    checked={form.isHeadOffice}
+                    onChange={(e) => setForm({ ...form, isHeadOffice: e.target.checked })}
+                    className="w-4 h-4 accent-yellow-500"
+                  />
                   <span className="text-sm font-medium text-gray-700">Mark as Head Office</span>
                 </label>
 
                 <div className="flex gap-3 pt-2">
-                  <button type="button" onClick={() => setModalOpen(false)}
-                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-3 rounded-xl">Cancel</button>
-                  <button type="submit" disabled={submitting}
-                    className="flex-1 bg-gradient-to-r from-yellow-400 to-amber-500 text-black font-bold py-3 rounded-xl shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2">
-                    {submitting ? <><div className="w-5 h-5 border-2 border-black border-t-transparent rounded-full animate-spin" /> Saving...</> : editing ? 'Update' : 'Create'}
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-3 rounded-xl"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex-1 bg-gradient-to-r from-yellow-400 to-amber-500 text-black font-bold py-3 rounded-xl shadow-md hover:shadow-lg disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <div className="w-5 h-5 border-2 border-black border-t-transparent rounded-full animate-spin" />
+                        Saving...
+                      </>
+                    ) : editing ? (
+                      'Update'
+                    ) : (
+                      'Create'
+                    )}
                   </button>
                 </div>
               </form>

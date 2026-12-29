@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -47,8 +47,8 @@ export default function AgentCashPage() {
   const [form, setForm] = useState({ amount: '', purpose: '', description: '' });
   const [submitting, setSubmitting] = useState(false);
 
-  // ---- Load ----
-  const loadAll = async () => {
+  // ---- Load (stable, reusable after submit / socket events) ----
+  const loadAll = useCallback(async () => {
     if (!user?.id) return;
     try {
       const [cashRes, reqRes] = await Promise.all([
@@ -65,34 +65,79 @@ export default function AgentCashPage() {
         setDebits(cashData.debits);
       }
       if (reqData.success) setRequests(reqData.requests);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load data');
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadAll();
   }, [user]);
+
+  // ---- Initial load ----
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const [cashRes, reqRes] = await Promise.all([
+          fetch(`/api/agent/cash?agentId=${user.id}`),
+          fetch(`/api/agent/cash-request?agentId=${user.id}`),
+        ]);
+        const cashData = await cashRes.json();
+        const reqData = await reqRes.json();
+
+        if (cancelled) return;
+        if (cashData.success) {
+          setTxns(cashData.transactions);
+          setBalance(cashData.balance);
+          setCredits(cashData.credits);
+          setDebits(cashData.debits);
+        }
+        if (reqData.success) setRequests(reqData.requests);
+      } catch {
+        if (!cancelled) toast.error('Failed to load data');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // Keep a stable ref to the latest loadAll for socket listeners
+  const loadAllRef = useRef(loadAll);
+  useEffect(() => {
+    loadAllRef.current = loadAll;
+  }, [loadAll]);
 
   // ---- Socket listeners ----
   useEffect(() => {
     if (!user?.id) return;
     const socket = getSocket();
     socket.emit('join-room', `agent_${user.id}`);
-    socket.on('agent-cash-request-updated', (updated) => {
-      setRequests((prev) => prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r)));
+
+    const onRequestUpdated = (updated) => {
+      setRequests((prev) =>
+        prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r))
+      );
       toast.info(`Cash request ${updated.status.toLowerCase()}!`);
-    });
-    socket.on('agent-cash-updated', (txn) => {
-      // Refresh ledger
-      loadAll();
+    };
+
+    const onCashUpdated = (txn) => {
+      loadAllRef.current();
       toast.success(`₹${txn.amount.toFixed(2)} credited to your account`);
-    });
+    };
+
+    socket.on('agent-cash-request-updated', onRequestUpdated);
+    socket.on('agent-cash-updated', onCashUpdated);
+
     return () => {
-      socket.off('agent-cash-request-updated');
-      socket.off('agent-cash-updated');
+      socket.off('agent-cash-request-updated', onRequestUpdated);
+      socket.off('agent-cash-updated', onCashUpdated);
     };
   }, [user]);
 

@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from 'next/navigation';
-import { motion } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import Image from 'next/image';
 
@@ -81,7 +80,7 @@ export default function EkycPage() {
     try {
       // Aadhaar uploads
       let frontUrl = user?.aadhaarFront;
-      let backUrl  = user?.aadhaarBack;
+      let backUrl = user?.aadhaarBack;
       if (frontInputRef.current?.files?.[0]) {
         frontUrl = await uploadToCloudinary(frontInputRef.current.files[0]);
       }
@@ -101,7 +100,7 @@ export default function EkycPage() {
         throw new Error('PAN must be in the format ABCDE1234F');
       }
 
-      const saveRes = await fetch('/api/user/aadhaar', {   // or keep '/api/user/aadhaar'
+      const saveRes = await fetch('/api/user/aadhaar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -128,8 +127,8 @@ export default function EkycPage() {
       setFrontPreview(null);
       setBackPreview(null);
       setPanFrontPreview(null);
-      if (frontInputRef.current)    frontInputRef.current.value = '';
-      if (backInputRef.current)     backInputRef.current.value = '';
+      if (frontInputRef.current) frontInputRef.current.value = '';
+      if (backInputRef.current) backInputRef.current.value = '';
       if (panFrontInputRef.current) panFrontInputRef.current.value = '';
     } catch (err) {
       toast.error('❌ ' + err.message);
@@ -139,7 +138,7 @@ export default function EkycPage() {
   };
 
   const aadhaarComplete = user?.aadhaarFront && user?.aadhaarBack;
-  const panComplete     = user?.panFront && user?.panNumber;
+  const panComplete = user?.panFront && user?.panNumber;
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
@@ -156,14 +155,20 @@ export default function EkycPage() {
               Aadhaar
             </h2>
 
-            <div className={`p-3 rounded-xl flex items-center gap-3 ${
-              aadhaarComplete
-                ? 'bg-green-50 border border-green-200'
-                : 'bg-yellow-50 border border-yellow-200'
-            }`}>
+            <div
+              className={`p-3 rounded-xl flex items-center gap-3 ${
+                aadhaarComplete
+                  ? 'bg-green-50 border border-green-200'
+                  : 'bg-yellow-50 border border-yellow-200'
+              }`}
+            >
               <span className="text-2xl">{aadhaarComplete ? '✅' : '📄'}</span>
               <div>
-                <p className={`font-medium ${aadhaarComplete ? 'text-green-700' : 'text-yellow-700'}`}>
+                <p
+                  className={`font-medium ${
+                    aadhaarComplete ? 'text-green-700' : 'text-yellow-700'
+                  }`}
+                >
                   {aadhaarComplete ? 'Aadhaar verified' : 'Aadhaar not complete'}
                 </p>
                 <p className="text-xs text-gray-500">
@@ -176,7 +181,9 @@ export default function EkycPage() {
 
             {/* Front */}
             <div>
-              <label className="block text-sm font-medium text-gray-700">Aadhaar front</label>
+              <label className="block text-sm font-medium text-gray-700">
+                Aadhaar front
+              </label>
               <input
                 type="file"
                 accept="image/*"
@@ -186,19 +193,34 @@ export default function EkycPage() {
               />
               {frontPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <img src={frontPreview} alt="Front preview" className="w-full h-auto max-h-40 object-contain" />
+                  <Image
+                    src={frontPreview}
+                    alt="Front preview"
+                    width={400}
+                    height={250}
+                    unoptimized
+                    className="w-full h-auto max-h-40 object-contain"
+                  />
                 </div>
               )}
               {user?.aadhaarFront && !frontPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <Image src={user.aadhaarFront} alt="Existing front" width={400} height={250} className="w-full h-auto object-cover" />
+                  <Image
+                    src={user.aadhaarFront}
+                    alt="Existing front"
+                    width={400}
+                    height={250}
+                    className="w-full h-auto object-cover"
+                  />
                 </div>
               )}
             </div>
 
             {/* Back */}
             <div>
-              <label className="block text-sm font-medium text-gray-700">Aadhaar back</label>
+              <label className="block text-sm font-medium text-gray-700">
+                Aadhaar back
+              </label>
               <input
                 type="file"
                 accept="image/*"
@@ -208,12 +230,25 @@ export default function EkycPage() {
               />
               {backPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <img src={backPreview} alt="Back preview" className="w-full h-auto max-h-40 object-contain" />
+                  <Image
+                    src={backPreview}
+                    alt="Back preview"
+                    width={400}
+                    height={250}
+                    unoptimized
+                    className="w-full h-auto max-h-40 object-contain"
+                  />
                 </div>
               )}
               {user?.aadhaarBack && !backPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <Image src={user.aadhaarBack} alt="Existing back" width={400} height={250} className="w-full h-auto object-cover" />
+                  <Image
+                    src={user.aadhaarBack}
+                    alt="Existing back"
+                    width={400}
+                    height={250}
+                    className="w-full h-auto object-cover"
+                  />
                 </div>
               )}
             </div>
@@ -221,7 +256,8 @@ export default function EkycPage() {
             {/* Number */}
             <div>
               <label className="block text-sm font-medium text-gray-700">
-                Aadhaar Number <span className="text-gray-400 text-xs">(optional)</span>
+                Aadhaar Number{' '}
+                <span className="text-gray-400 text-xs">(optional)</span>
               </label>
               <input
                 type="text"
@@ -240,14 +276,20 @@ export default function EkycPage() {
               PAN Card
             </h2>
 
-            <div className={`p-3 rounded-xl flex items-center gap-3 ${
-              panComplete
-                ? 'bg-green-50 border border-green-200'
-                : 'bg-yellow-50 border border-yellow-200'
-            }`}>
+            <div
+              className={`p-3 rounded-xl flex items-center gap-3 ${
+                panComplete
+                  ? 'bg-green-50 border border-green-200'
+                  : 'bg-yellow-50 border border-yellow-200'
+              }`}
+            >
               <span className="text-2xl">{panComplete ? '✅' : '📄'}</span>
               <div>
-                <p className={`font-medium ${panComplete ? 'text-green-700' : 'text-yellow-700'}`}>
+                <p
+                  className={`font-medium ${
+                    panComplete ? 'text-green-700' : 'text-yellow-700'
+                  }`}
+                >
                   {panComplete ? 'PAN verified' : 'PAN not complete'}
                 </p>
                 <p className="text-xs text-gray-500">
@@ -260,7 +302,9 @@ export default function EkycPage() {
 
             {/* PAN front */}
             <div>
-              <label className="block text-sm font-medium text-gray-700">PAN front</label>
+              <label className="block text-sm font-medium text-gray-700">
+                PAN front
+              </label>
               <input
                 type="file"
                 accept="image/*"
@@ -270,12 +314,25 @@ export default function EkycPage() {
               />
               {panFrontPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <img src={panFrontPreview} alt="PAN front preview" className="w-full h-auto max-h-40 object-contain" />
+                  <Image
+                    src={panFrontPreview}
+                    alt="PAN front preview"
+                    width={400}
+                    height={250}
+                    unoptimized
+                    className="w-full h-auto max-h-40 object-contain"
+                  />
                 </div>
               )}
               {user?.panFront && !panFrontPreview && (
                 <div className="mt-2 border rounded-lg overflow-hidden">
-                  <Image src={user.panFront} alt="Existing PAN front" width={400} height={250} className="w-full h-auto object-cover" />
+                  <Image
+                    src={user.panFront}
+                    alt="Existing PAN front"
+                    width={400}
+                    height={250}
+                    className="w-full h-auto object-cover"
+                  />
                 </div>
               )}
             </div>

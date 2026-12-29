@@ -1,7 +1,7 @@
-// D:\gold-centro\app\admin\stock-movement\page.js
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import ItemPipelineModal from '../../components/ItemPipelineModal';
@@ -23,7 +23,6 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../../context/AuthContext';
 import MovementHandoverSheet from '../../components/MovementTransferNote';
-import { downloadHandoverSheet } from '../../../lib/downloadTransferNote';
 import { downloadTransferNote } from '../../../lib/downloadTransferNote';
 
 export default function AdminStockMovementPage() {
@@ -36,12 +35,13 @@ export default function AdminStockMovementPage() {
   const [previewImage, setPreviewImage] = useState(null);
   const [expandedPathKey, setExpandedPathKey] = useState(null);
   const [pipelineItemId, setPipelineItemId] = useState(null);
-  const [sheetData, setSheetData] = useState(null); // { movement, items }
-  const [downloadingSheet, setDownloadingSheet] = useState(null); // movementId
-  const [uploadingSheet, setUploadingSheet] = useState({}); // { [movementId]: bool }
+  const [sheetData, setSheetData] = useState(null);
+  const [downloadingSheet, setDownloadingSheet] = useState(null);
+  const [uploadingSheet, setUploadingSheet] = useState({});
   const sheetRef = useRef(null);
 
-  const fetchData = async () => {
+  // Reusable loader — used after mutations (receive, upload, create).
+  const fetchData = useCallback(async () => {
     try {
       const [movRes, brRes] = await Promise.all([
         fetch('/api/admin/stock-movements'),
@@ -54,34 +54,74 @@ export default function AdminStockMovementPage() {
         setItemsMap(movData.itemsMap || {});
       }
       if (brData.success) setBranches(brData.branches);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load data');
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchData();
   }, []);
 
+  // ---- Initial load ----
   useEffect(() => {
-  if (!sheetData) return;
-  const run = async () => {
-    await new Promise((r) => requestAnimationFrame(r));
-    if (!sheetRef.current) return;
-    try {
-      await downloadTransferNote(sheetRef.current, sheetData.movement);
-      toast.success('📄 Handover sheet downloaded');
-    } catch (err) {
-      toast.error('Download failed: ' + err.message);
-    } finally {
-      setSheetData(null);
-      setDownloadingSheet(null);
-    }
-  };
-  run();
-}, [sheetData]);
+    let cancelled = false;
+
+    const loadInitial = async () => {
+      try {
+        const [movRes, brRes] = await Promise.all([
+          fetch('/api/admin/stock-movements'),
+          fetch('/api/admin/branches'),
+        ]);
+        const movData = await movRes.json();
+        const brData = await brRes.json();
+        if (!cancelled) {
+          if (movData.success) {
+            setMovements(movData.movements || []);
+            setItemsMap(movData.itemsMap || {});
+          }
+          if (brData.success) setBranches(brData.branches);
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load data');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ---- Auto-download handover sheet when sheetData is prepared ----
+  useEffect(() => {
+    if (!sheetData) return;
+    let cancelled = false;
+
+    const run = async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (cancelled || !sheetRef.current) return;
+      try {
+        await downloadTransferNote(sheetRef.current, sheetData.movement);
+        if (!cancelled) toast.success('📄 Handover sheet downloaded');
+      } catch (err) {
+        if (!cancelled) toast.error('Download failed: ' + err.message);
+      } finally {
+        if (!cancelled) {
+          setSheetData(null);
+          setDownloadingSheet(null);
+        }
+      }
+    };
+
+    run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetData]);
+
   // ============================================
   // GROUP ITEMS BY THEIR UNIQUE PATH
   // ============================================
@@ -176,70 +216,70 @@ export default function AdminStockMovementPage() {
   };
 
   const handleDownloadSheet = async (group) => {
-  const movement = group.latestMovement;
-  if (!movement) return;
-  setDownloadingSheet(movement.id);
-  try {
-    const res = await fetch(
-      `/api/admin/stock-movements/${movement.id}/items`
-    );
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error);
-    setSheetData({ movement, items: data.items || [] });
-  } catch (err) {
-    toast.error('Failed to prepare sheet: ' + err.message);
-    setDownloadingSheet(null);
-  }
-};
+    const movement = group.latestMovement;
+    if (!movement) return;
+    setDownloadingSheet(movement.id);
+    try {
+      const res = await fetch(
+        `/api/admin/stock-movements/${movement.id}/items`
+      );
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error);
+      setSheetData({ movement, items: data.items || [] });
+    } catch (err) {
+      toast.error('Failed to prepare sheet: ' + err.message);
+      setDownloadingSheet(null);
+    }
+  };
 
-const handleUploadSheet = async (movementId, file) => {
-  if (!file) return;
-  if (file.size > 10 * 1024 * 1024) {
-    toast.error('File too large. Max 10 MB.');
-    return;
-  }
-
-  setUploadingSheet((p) => ({ ...p, [movementId]: true }));
-  try {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append(
-      'upload_preset',
-      process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET
-    );
-
-    const cloudRes = await fetch(
-      `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/auto/upload`,
-      { method: 'POST', body: formData }
-    );
-    const cloudData = await cloudRes.json();
-    if (!cloudRes.ok) {
-      throw new Error(cloudData.error?.message || 'Cloudinary upload failed');
+  const handleUploadSheet = async (movementId, file) => {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('File too large. Max 10 MB.');
+      return;
     }
 
-    const res = await fetch(
-      `/api/admin/stock-movements/${movementId}/handover-sheet`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: cloudData.secure_url,
-          uploadedBy: user.id,
-          uploadedByName: user.name,
-        }),
-      }
-    );
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
+    setUploadingSheet((p) => ({ ...p, [movementId]: true }));
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append(
+        'upload_preset',
+        process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET
+      );
 
-    toast.success('✅ Signed handover sheet uploaded');
-    fetchData();
-  } catch (err) {
-    toast.error('❌ ' + err.message);
-  } finally {
-    setUploadingSheet((p) => ({ ...p, [movementId]: false }));
-  }
-};
+      const cloudRes = await fetch(
+        `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/auto/upload`,
+        { method: 'POST', body: formData }
+      );
+      const cloudData = await cloudRes.json();
+      if (!cloudRes.ok) {
+        throw new Error(cloudData.error?.message || 'Cloudinary upload failed');
+      }
+
+      const res = await fetch(
+        `/api/admin/stock-movements/${movementId}/handover-sheet`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: cloudData.secure_url,
+            uploadedBy: user.id,
+            uploadedByName: user.name,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      toast.success('✅ Signed handover sheet uploaded');
+      fetchData();
+    } catch (err) {
+      toast.error('❌ ' + err.message);
+    } finally {
+      setUploadingSheet((p) => ({ ...p, [movementId]: false }));
+    }
+  };
 
   const getStatusBadge = (status) => {
     const config = {
@@ -446,107 +486,113 @@ const handleUploadSheet = async (movementId, file) => {
                   )}
 
                   {/* Actions */}
-                 
-<div className="mt-3 flex flex-wrap gap-2">
-  {items.length > 0 && (
-    <button
-      onClick={() => setExpandedPathKey(isExpanded ? null : g.pathKey)}
-      className="text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1 border border-blue-200 rounded-lg px-3 py-1.5 hover:bg-blue-50 transition"
-    >
-      {isExpanded ? (
-        <>
-          <ChevronUpIcon className="w-4 h-4" /> Hide Items
-        </>
-      ) : (
-        <>
-          <ChevronDownIcon className="w-4 h-4" /> View {items.length} item
-          {items.length > 1 ? 's' : ''}
-        </>
-      )}
-    </button>
-  )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {items.length > 0 && (
+                      <button
+                        onClick={() =>
+                          setExpandedPathKey(isExpanded ? null : g.pathKey)
+                        }
+                        className="text-sm text-blue-600 hover:text-blue-800 flex items-center gap-1 border border-blue-200 rounded-lg px-3 py-1.5 hover:bg-blue-50 transition"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <ChevronUpIcon className="w-4 h-4" /> Hide Items
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDownIcon className="w-4 h-4" /> View{' '}
+                            {items.length} item
+                            {items.length > 1 ? 's' : ''}
+                          </>
+                        )}
+                      </button>
+                    )}
 
-  <button
-    onClick={() => handleDownloadSheet(g)}
-    disabled={downloadingSheet === m.id}
-    className="text-sm text-gray-700 hover:text-black flex items-center gap-1 border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition disabled:opacity-50"
-  >
-    <ArrowDownTrayIcon className="w-4 h-4" />
-    {downloadingSheet === m.id ? 'Preparing…' : 'Handover Sheet'}
-  </button>
+                    <button
+                      onClick={() => handleDownloadSheet(g)}
+                      disabled={downloadingSheet === m.id}
+                      className="text-sm text-gray-700 hover:text-black flex items-center gap-1 border border-gray-300 rounded-lg px-3 py-1.5 hover:bg-gray-50 transition disabled:opacity-50"
+                    >
+                      <ArrowDownTrayIcon className="w-4 h-4" />
+                      {downloadingSheet === m.id
+                        ? 'Preparing…'
+                        : 'Handover Sheet'}
+                    </button>
 
-  {g.hasInTransit && (
-    <button
-      onClick={() => markPathReceived(g)}
-      className="bg-green-600 hover:bg-green-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition flex items-center gap-1"
-    >
-      <CheckCircleIcon className="w-4 h-4" /> Confirm Received
-    </button>
-  )}
-</div>
+                    {g.hasInTransit && (
+                      <button
+                        onClick={() => markPathReceived(g)}
+                        className="bg-green-600 hover:bg-green-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition flex items-center gap-1"
+                      >
+                        <CheckCircleIcon className="w-4 h-4" /> Confirm Received
+                      </button>
+                    )}
+                  </div>
 
-{/* Signed sheet status / upload */}
-<div className="mt-3 pt-3 border-t border-gray-100">
-  {m.handoverSheetUrl ? (
-    <div className="flex items-center gap-3 bg-green-50 border border-green-200 rounded-xl p-3">
-      <CheckCircleIcon className="w-5 h-5 text-green-600 flex-shrink-0" />
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-green-800">
-          Signed handover sheet uploaded
-        </p>
-        <p className="text-xs text-green-600">
-          {m.handoverSheetUploadedByName
-            ? `By ${m.handoverSheetUploadedByName}`
-            : ''}
-          {m.handoverSheetUploadedAt
-            ? ` • ${new Date(m.handoverSheetUploadedAt).toLocaleString()}`
-            : ''}
-        </p>
-      </div>
-      <a
-        href={m.handoverSheetUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-xs text-green-700 underline font-medium hover:text-green-900 whitespace-nowrap"
-      >
-        View
-      </a>
-    </div>
-  ) : (
-    <label
-      className={`flex items-center justify-center gap-2 bg-blue-50 hover:bg-blue-100 border-2 border-dashed border-blue-300 rounded-xl px-4 py-3 cursor-pointer transition ${
-        uploadingSheet[m.id] ? 'opacity-60' : ''
-      }`}
-    >
-      {uploadingSheet[m.id] ? (
-        <>
-          <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm font-medium text-blue-700">
-            Uploading…
-          </span>
-        </>
-      ) : (
-        <>
-          <DocumentArrowUpIcon className="w-5 h-5 text-blue-600" />
-          <span className="text-sm font-medium text-blue-700">
-            Upload signed handover sheet (photo or PDF)
-          </span>
-        </>
-      )}
-      <input
-        type="file"
-        accept="image/*,application/pdf"
-        className="hidden"
-        disabled={!!uploadingSheet[m.id]}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleUploadSheet(m.id, file);
-          e.target.value = '';
-        }}
-      />
-    </label>
-  )}
-</div>
+                  {/* Signed sheet status / upload */}
+                  <div className="mt-3 pt-3 border-t border-gray-100">
+                    {m.handoverSheetUrl ? (
+                      <div className="flex items-center gap-3 bg-green-50 border border-green-200 rounded-xl p-3">
+                        <CheckCircleIcon className="w-5 h-5 text-green-600 flex-shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-green-800">
+                            Signed handover sheet uploaded
+                          </p>
+                          <p className="text-xs text-green-600">
+                            {m.handoverSheetUploadedByName
+                              ? `By ${m.handoverSheetUploadedByName}`
+                              : ''}
+                            {m.handoverSheetUploadedAt
+                              ? ` • ${new Date(
+                                  m.handoverSheetUploadedAt
+                                ).toLocaleString()}`
+                              : ''}
+                          </p>
+                        </div>
+                        <a
+                          href={m.handoverSheetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-green-700 underline font-medium hover:text-green-900 whitespace-nowrap"
+                        >
+                          View
+                        </a>
+                      </div>
+                    ) : (
+                      <label
+                        className={`flex items-center justify-center gap-2 bg-blue-50 hover:bg-blue-100 border-2 border-dashed border-blue-300 rounded-xl px-4 py-3 cursor-pointer transition ${
+                          uploadingSheet[m.id] ? 'opacity-60' : ''
+                        }`}
+                      >
+                        {uploadingSheet[m.id] ? (
+                          <>
+                            <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                            <span className="text-sm font-medium text-blue-700">
+                              Uploading…
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <DocumentArrowUpIcon className="w-5 h-5 text-blue-600" />
+                            <span className="text-sm font-medium text-blue-700">
+                              Upload signed handover sheet (photo or PDF)
+                            </span>
+                          </>
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*,application/pdf"
+                          className="hidden"
+                          disabled={!!uploadingSheet[m.id]}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) handleUploadSheet(m.id, file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 {/* Expanded items */}
@@ -581,13 +627,15 @@ const handleUploadSheet = async (movementId, file) => {
                                     if (firstImg) setPreviewImage(firstImg);
                                   }}
                                   disabled={!firstImg}
-                                  className="flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white flex items-center justify-center disabled:cursor-default"
+                                  className="relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 border-gray-200 hover:border-yellow-400 transition bg-white flex items-center justify-center disabled:cursor-default"
                                 >
                                   {firstImg ? (
-                                    <img
+                                    <Image
                                       src={firstImg}
-                                      alt={item.name}
-                                      className="w-full h-full object-cover"
+                                      alt={item.name || 'item'}
+                                      fill
+                                      sizes="80px"
+                                      className="object-cover"
                                     />
                                   ) : (
                                     <PhotoIcon className="w-8 h-8 text-gray-300" />
@@ -644,8 +692,9 @@ const handleUploadSheet = async (movementId, file) => {
         </div>
       )}
 
-      {/* New Movement Modal */}
+      {/* New Movement Modal — keyed by modalOpen so the form resets each open */}
       <NewMovementModal
+        key={`new-movement-${modalOpen}`}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         onCreated={() => {
@@ -674,9 +723,12 @@ const handleUploadSheet = async (movementId, file) => {
             >
               <XMarkIcon className="w-8 h-8" />
             </button>
-            <img
+            <Image
               src={previewImage}
               alt="Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
               className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             />
@@ -691,25 +743,23 @@ const handleUploadSheet = async (movementId, file) => {
       />
 
       {sheetData && (
-  <div
-    aria-hidden="true"
-    style={{
-      position: 'fixed',
-      left: '-10000px',
-      top: 0,
-      pointerEvents: 'none',
-    }}
-  >
-    <MovementHandoverSheet
-      ref={sheetRef}
-      movement={sheetData.movement}
-      items={sheetData.items}
-    />
-  </div>
-)}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            left: '-10000px',
+            top: 0,
+            pointerEvents: 'none',
+          }}
+        >
+          <MovementHandoverSheet
+            ref={sheetRef}
+            movement={sheetData.movement}
+            items={sheetData.items}
+          />
+        </div>
+      )}
     </div>
-
-    
   );
 }
 
@@ -742,47 +792,60 @@ function NewMovementModal({
   const [carrierName, setCarrierName] = useState('');
   const [carrierPhone, setCarrierPhone] = useState('');
 
-  // Reset on open
-  useEffect(() => {
-    if (isOpen) {
-      setFromBranchId('');
-      setToBranchId('');
-      setDescription('');
-      setReference('');
-      setSelected([]);
-      setHandedOverByName('');
-      setHandedOverByPhone('');
-      setCarrierType('AGENT');
-      setCarrierId('');
-      setCarrierName('');
-      setCarrierPhone('');
-
-      fetch('/api/users/agents')
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.success) setAgents(d.agents || []);
-        })
-        .catch(() => {});
-    }
-  }, [isOpen]);
-
-  // Load items when source branch chosen
+  // Fetch agents when the modal opens. No form reset here — the parent keys
+  // this component by modalOpen so every open is a fresh mount with defaults.
   useEffect(() => {
     if (!isOpen) return;
-    setSelected([]);
-    if (!fromBranchId) {
-      setItems([]);
-      return;
-    }
-    setLoading(true);
-    fetch(`/api/admin/stock-items?branchId=${fromBranchId}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success && Array.isArray(d.items)) setItems(d.items);
-        else setItems([]);
-      })
-      .catch(() => setItems([]))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    const loadAgents = async () => {
+      try {
+        const r = await fetch('/api/users/agents');
+        const d = await r.json();
+        if (!cancelled && d.success) setAgents(d.agents || []);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    loadAgents();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Load items when the source branch is chosen.
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+
+    const loadItems = async () => {
+      setSelected([]);
+      if (!fromBranchId) {
+        setItems([]);
+        return;
+      }
+      setLoading(true);
+      try {
+        const r = await fetch(`/api/admin/stock-items?branchId=${fromBranchId}`);
+        const d = await r.json();
+        if (!cancelled) {
+          if (d.success && Array.isArray(d.items)) setItems(d.items);
+          else setItems([]);
+        }
+      } catch {
+        if (!cancelled) setItems([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadItems();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, fromBranchId]);
 
   const toggleItem = (id) => {
@@ -1000,13 +1063,15 @@ function NewMovementModal({
                                 e.preventDefault();
                                 if (firstImg) onPreviewImage(firstImg);
                               }}
-                              className="flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-white"
+                              className="relative flex-shrink-0 w-14 h-14 rounded-lg overflow-hidden border border-gray-200 bg-white"
                             >
                               {firstImg ? (
-                                <img
+                                <Image
                                   src={firstImg}
-                                  alt={item.name}
-                                  className="w-full h-full object-cover"
+                                  alt={item.name || 'item'}
+                                  fill
+                                  sizes="56px"
+                                  className="object-cover"
                                 />
                               ) : (
                                 <PhotoIcon className="w-full h-full p-3 text-gray-300" />
@@ -1130,7 +1195,9 @@ function NewMovementModal({
                   {carrierType === 'AGENT' && (
                     <select
                       value={carrierId}
-                      onChange={(e) => handleCarrierAgentChange(e.target.value)}
+                      onChange={(e) =>
+                        handleCarrierAgentChange(e.target.value)
+                      }
                       className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none"
                     >
                       <option value="">Select an agent</option>
@@ -1224,5 +1291,3 @@ function NewMovementModal({
     </AnimatePresence>
   );
 }
-
-{/* Hidden handover sheet for PDF */}

@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -32,7 +33,7 @@ export default function MeltingPage() {
   const [loading, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [search, setSearch] = useState('');
-  const [branches, setBranches] = useState([]); 
+  const [branches, setBranches] = useState([]);
 
   const [selectedItems, setSelectedItems] = useState([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -42,8 +43,8 @@ export default function MeltingPage() {
   const [detailBatch, setDetailBatch] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
 
-  // ---- Load ----
-  const loadBatches = async () => {
+  // ---- Load batches ----
+  const loadBatches = useCallback(async () => {
     try {
       const [melRes, brRes] = await Promise.all([
         fetch('/api/admin/melting'),
@@ -52,21 +53,21 @@ export default function MeltingPage() {
       const melData = await melRes.json();
       const brData = await brRes.json();
       if (melData.success) {
-  setBatches(melData.batches || []);
-  setBars(melData.batches?.flatMap((b) => b.bars || []) || []);
-}
-if (brData.success) {
-  setBranches(brData.branches || []);   // ← ADD THIS
-}
-      // brRes not used for filtering anymore — kept for the batch detail modal
-    } catch (err) {
+        setBatches(melData.batches || []);
+        setBars(melData.batches?.flatMap((b) => b.bars || []) || []);
+      }
+      if (brData.success) {
+        setBranches(brData.branches || []);
+      }
+    } catch {
       toast.error('Failed to load');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const loadAvailableItems = async () => {
+  // ---- Load available items ----
+  const loadAvailableItems = useCallback(async () => {
     setItemsLoading(true);
     try {
       const res = await fetch('/api/admin/melting/available-items');
@@ -82,14 +83,64 @@ if (brData.success) {
     } finally {
       setItemsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadBatches();
-    loadAvailableItems();
   }, []);
 
-  // ---- Filter (search only — no branch filter) ----
+  // ---- Initial load ----
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInitialData = async () => {
+      // Fetch batches + branches
+      try {
+        const [melRes, brRes] = await Promise.all([
+          fetch('/api/admin/melting'),
+          fetch('/api/admin/branches'),
+        ]);
+        const melData = await melRes.json();
+        const brData = await brRes.json();
+        if (!cancelled) {
+          if (melData.success) {
+            setBatches(melData.batches || []);
+            setBars(melData.batches?.flatMap((b) => b.bars || []) || []);
+          }
+          if (brData.success) {
+            setBranches(brData.branches || []);
+          }
+        }
+      } catch {
+        if (!cancelled) toast.error('Failed to load');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+
+      // Fetch available items
+      if (!cancelled) setItemsLoading(true);
+      try {
+        const res = await fetch('/api/admin/melting/available-items');
+        const d = await res.json();
+        if (!cancelled) {
+          if (d.success) {
+            setAvailableItems(d.items || []);
+            setMainBranch(d.mainBranch || null);
+          } else {
+            setAvailableItems([]);
+          }
+        }
+      } catch {
+        if (!cancelled) setAvailableItems([]);
+      } finally {
+        if (!cancelled) setItemsLoading(false);
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ---- Filter (search only) ----
   const filteredItems = useMemo(() => {
     if (!search) return availableItems;
     const term = search.toLowerCase();
@@ -513,13 +564,15 @@ if (brData.success) {
                               e.stopPropagation();
                               if (bar.imageUrl) setPreviewImage(bar.imageUrl);
                             }}
-                            className="w-12 h-12 rounded-lg overflow-hidden border border-gray-200 bg-white"
+                            className="relative w-12 h-12 rounded-lg overflow-hidden border border-gray-200 bg-white"
                           >
                             {bar.imageUrl ? (
-                              <img
+                              <Image
                                 src={bar.imageUrl}
-                                alt={bar.barCode}
-                                className="w-full h-full object-cover"
+                                alt={bar.barCode || 'bar'}
+                                fill
+                                sizes="48px"
+                                className="object-cover"
                               />
                             ) : (
                               <RectangleStackIcon className="w-full h-full p-2 text-gray-300" />
@@ -556,13 +609,15 @@ if (brData.success) {
               >
                 <button
                   onClick={() => bar.imageUrl && setPreviewImage(bar.imageUrl)}
-                  className="flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 border-gray-200 bg-white"
+                  className="relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 border-gray-200 bg-white"
                 >
                   {bar.imageUrl ? (
-                    <img
+                    <Image
                       src={bar.imageUrl}
-                      alt={bar.barCode}
-                      className="w-full h-full object-cover"
+                      alt={bar.barCode || 'bar'}
+                      fill
+                      sizes="80px"
+                      className="object-cover"
                     />
                   ) : (
                     <RectangleStackIcon className="w-full h-full p-4 text-gray-300" />
@@ -677,9 +732,12 @@ if (brData.success) {
             >
               <XMarkIcon className="w-8 h-8" />
             </button>
-            <img
+            <Image
               src={previewImage}
               alt="Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
               className="max-w-full max-h-full object-contain rounded-lg"
               onClick={(e) => e.stopPropagation()}
             />
@@ -691,7 +749,7 @@ if (brData.success) {
 }
 
 // ============================================
-// Confirm Start Melting (unchanged except purity display)
+// Confirm Start Melting
 // ============================================
 function ConfirmStartModal({
   isOpen,
@@ -805,7 +863,7 @@ function ConfirmStartModal({
 }
 
 // ============================================
-// Batch Detail (unchanged from before)
+// Batch Detail
 // ============================================
 function BatchDetailModal({
   batchId,
@@ -822,7 +880,7 @@ function BatchDetailModal({
   const [submitting, setSubmitting] = useState(false);
   const [showCompleteModal, setShowCompleteModal] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     if (!batchId) return;
     setLoading(true);
     try {
@@ -836,10 +894,32 @@ function BatchDetailModal({
     } finally {
       setLoading(false);
     }
-  };
+  }, [batchId]);
 
   useEffect(() => {
-    load();
+    if (!batchId) return;
+    let cancelled = false;
+
+    const loadBatch = async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/admin/melting/${batchId}`);
+        const d = await res.json();
+        if (!cancelled && d.success) {
+          setBatch(d.batch);
+          setItems(Array.isArray(d.items) ? d.items : d.items?.all || []);
+          setBars(d.bars || []);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadBatch();
+
+    return () => {
+      cancelled = true;
+    };
   }, [batchId]);
 
   const startMelting = async () => {
@@ -912,7 +992,7 @@ function BatchDetailModal({
     <AnimatePresence>
       {batchId && (
         <motion.div
-          key="batch-detail-modal" 
+          key="batch-detail-modal"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -1050,13 +1130,15 @@ function BatchDetailModal({
                               e.stopPropagation();
                               if (bar.imageUrl) onPreviewImage(bar.imageUrl);
                             }}
-                            className="flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-green-300 bg-white"
+                            className="relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-green-300 bg-white"
                           >
                             {bar.imageUrl ? (
-                              <img
+                              <Image
                                 src={bar.imageUrl}
-                                alt={bar.barCode}
-                                className="w-full h-full object-cover"
+                                alt={bar.barCode || 'bar'}
+                                fill
+                                sizes="80px"
+                                className="object-cover"
                               />
                             ) : (
                               <RectangleStackIcon className="w-full h-full p-4 text-gray-300" />
@@ -1167,7 +1249,7 @@ function BatchDetailModal({
 }
 
 // ============================================
-// Complete Bar Modal (unchanged)
+// Complete Bar Modal
 // ============================================
 function CompleteBarModal({
   isOpen,
@@ -1178,29 +1260,42 @@ function CompleteBarModal({
   branches,
   totalInput,
 }) {
-  const [weight, setWeight] = useState('');
+  if (!isOpen) return null;
+  return (
+    <CompleteBarForm
+      key={`complete-bar-${isOpen}-${batch?.id || ''}`}
+      onClose={onClose}
+      onSubmit={onSubmit}
+      submitting={submitting}
+      batch={batch}
+      branches={branches}
+      totalInput={totalInput}
+    />
+  );
+}
+
+function CompleteBarForm({
+  onClose,
+  onSubmit,
+  submitting,
+  batch,
+  branches,
+  totalInput,
+}) {
+  const [weight, setWeight] = useState(
+    totalInput ? totalInput.toFixed(2) : ''
+  );
   const [purity, setPurity] = useState(
     batch?.purity === 'MIXED' ? '24K' : batch?.purity || '24K'
   );
   const [imageUrl, setImageUrl] = useState('');
   const [validatedBy, setValidatedBy] = useState('');
-  const [targetBranchId, setTargetBranchId] = useState('');
+  const [targetBranchId, setTargetBranchId] = useState(() => {
+    const head = branches?.find((b) => b.isHeadOffice);
+    return head?.id || branches?.[0]?.id || '';
+  });
   const [notes, setNotes] = useState('');
   const [uploading, setUploading] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setWeight(totalInput ? totalInput.toFixed(2) : '');
-      setPurity(
-        batch?.purity === 'MIXED' ? '24K' : batch?.purity || '24K'
-      );
-      setImageUrl('');
-      setValidatedBy('');
-      setNotes('');
-      const head = branches?.find((b) => b.isHeadOffice);
-      setTargetBranchId(head?.id || branches?.[0]?.id || '');
-    }
-  }, [isOpen, totalInput, batch, branches]);
 
   const handleImage = async (e) => {
     const file = e.target.files[0];
@@ -1227,8 +1322,6 @@ function CompleteBarModal({
       setUploading(false);
     }
   };
-
-  if (!isOpen) return null;
 
   return (
     <motion.div
@@ -1332,11 +1425,15 @@ function CompleteBarModal({
             </label>
             {imageUrl ? (
               <div className="relative inline-block">
-                <img
-                  src={imageUrl}
-                  alt="Bar"
-                  className="w-32 h-32 object-cover rounded-xl border border-gray-200"
-                />
+                <div className="relative w-32 h-32 rounded-xl overflow-hidden border border-gray-200">
+                  <Image
+                    src={imageUrl}
+                    alt="Bar"
+                    fill
+                    sizes="128px"
+                    className="object-cover"
+                  />
+                </div>
                 <button
                   onClick={() => setImageUrl('')}
                   className="absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1"

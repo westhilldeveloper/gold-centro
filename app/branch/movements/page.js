@@ -1,7 +1,7 @@
-// app/branch/movements/page.js
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import MovementTransferNote from '../../components/MovementTransferNote';
@@ -22,7 +22,6 @@ import {
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../../context/AuthContext';
 
-
 export default function BranchMovements() {
   const { user } = useAuth();
   const [movements, setMovements] = useState([]);
@@ -36,7 +35,9 @@ export default function BranchMovements() {
   const [uploadingSheet, setUploadingSheet] = useState({});
   const sheetRef = useRef(null);
 
-  const load = async () => {
+  // Reusable loader — used after mutations (create, receive, note upload).
+  // Not called directly from the initial-load effect (see below).
+  const load = useCallback(async () => {
     if (!user?.branchId) return;
     try {
       const [movRes, brRes] = await Promise.all([
@@ -46,30 +47,87 @@ export default function BranchMovements() {
       const movData = await movRes.json();
       const brData = await brRes.json();
       if (movData.success) setMovements(movData.movements);
-      if (brData.success) setBranches(brData.branches.filter((b) => b.id !== user.branchId));
+      if (brData.success) {
+        setBranches(brData.branches.filter((b) => b.id !== user.branchId));
+      }
+    } catch {
+      /* ignore */
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
 
-  useEffect(() => { load(); }, [user]);
-
+  // ---- Initial load ----
   useEffect(() => {
-    if (!sheetData) return;
-    const run = async () => {
-      await new Promise((r) => requestAnimationFrame(r));
-      if (!sheetRef.current) return;
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadInitial = async () => {
       try {
-        await downloadTransferNote(sheetRef.current, sheetData.movement, sheetData.noteType);
-        toast.success(`📄 ${sheetData.noteType === 'transfer' ? 'Transfer' : 'Receiving'} note downloaded`);
-      } catch (err) {
-        toast.error('Download failed: ' + err.message);
+        const [movRes, brRes] = await Promise.all([
+          fetch(`/api/branch/movements?branchId=${user.branchId}`),
+          fetch('/api/admin/branches'),
+        ]);
+        const movData = await movRes.json();
+        const brData = await brRes.json();
+        if (!cancelled) {
+          if (movData.success) setMovements(movData.movements);
+          if (brData.success) {
+            setBranches(
+              brData.branches.filter((b) => b.id !== user.branchId)
+            );
+          }
+        }
+      } catch {
+        /* ignore */
       } finally {
-        setSheetData(null);
-        setDownloadingSheet(null);
+        if (!cancelled) setLoading(false);
       }
     };
+
+    loadInitial();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // ---- Auto-download note when sheetData is prepared ----
+  useEffect(() => {
+    if (!sheetData) return;
+    let cancelled = false;
+
+    const run = async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+      if (cancelled || !sheetRef.current) return;
+      try {
+        await downloadTransferNote(
+          sheetRef.current,
+          sheetData.movement,
+          sheetData.noteType
+        );
+        if (!cancelled) {
+          toast.success(
+            `📄 ${
+              sheetData.noteType === 'transfer' ? 'Transfer' : 'Receiving'
+            } note downloaded`
+          );
+        }
+      } catch (err) {
+        if (!cancelled) toast.error('Download failed: ' + err.message);
+      } finally {
+        if (!cancelled) {
+          setSheetData(null);
+          setDownloadingSheet(null);
+        }
+      }
+    };
+
     run();
+
+    return () => {
+      cancelled = true;
+    };
   }, [sheetData]);
 
   const handleDownloadNote = async (movement, noteType) => {
@@ -87,7 +145,9 @@ export default function BranchMovements() {
 
   const uploadNote = async (movementId, noteType, file) => {
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) return toast.error('File too large. Max 10 MB.');
+    if (file.size > 10 * 1024 * 1024) {
+      return toast.error('File too large. Max 10 MB.');
+    }
 
     const key = `${movementId}-${noteType}`;
     setUploadingSheet((p) => ({ ...p, [key]: true }));
@@ -95,29 +155,40 @@ export default function BranchMovements() {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('upload_preset', process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET);
+      formData.append(
+        'upload_preset',
+        process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET
+      );
 
       const cloudRes = await fetch(
         `https://api.cloudinary.com/v1_1/${process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME}/auto/upload`,
         { method: 'POST', body: formData }
       );
       const cloudData = await cloudRes.json();
-      if (!cloudRes.ok) throw new Error(cloudData.error?.message || 'Cloudinary failed');
+      if (!cloudRes.ok) {
+        throw new Error(cloudData.error?.message || 'Cloudinary failed');
+      }
 
-      const endpoint = noteType === 'transfer' ? 'transfer-note' : 'receiving-note';
-      const res = await fetch(`/api/branch/movements/${movementId}/${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: cloudData.secure_url,
-          uploadedBy: user.id,
-          uploadedByName: user.name,
-        }),
-      });
+      const endpoint =
+        noteType === 'transfer' ? 'transfer-note' : 'receiving-note';
+      const res = await fetch(
+        `/api/branch/movements/${movementId}/${endpoint}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: cloudData.secure_url,
+            uploadedBy: user.id,
+            uploadedByName: user.name,
+          }),
+        }
+      );
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      toast.success(`✅ ${noteType === 'transfer' ? 'Transfer' : 'Receiving'} note uploaded`);
+      toast.success(
+        `✅ ${noteType === 'transfer' ? 'Transfer' : 'Receiving'} note uploaded`
+      );
       load();
     } catch (err) {
       toast.error('❌ ' + err.message);
@@ -127,7 +198,10 @@ export default function BranchMovements() {
   };
 
   const handleReceived = async (movementId) => {
-    const receiverName = prompt('Name of person receiving the gold?', user?.name || '');
+    const receiverName = prompt(
+      'Name of person receiving the gold?',
+      user?.name || ''
+    );
     if (!receiverName || !receiverName.trim()) return;
     try {
       const res = await fetch(`/api/branch/movements/${movementId}`, {
@@ -150,10 +224,26 @@ export default function BranchMovements() {
 
   const badge = (status) => {
     const cfg = {
-      IN_TRANSIT: { c: 'bg-blue-50 text-blue-700 border-blue-200', i: TruckIcon, l: 'In Transit' },
-      RECEIVED: { c: 'bg-emerald-50 text-emerald-700 border-emerald-200', i: CheckCircleIcon, l: 'Received' },
-      PENDING: { c: 'bg-slate-50 text-slate-700 border-slate-200', i: TruckIcon, l: 'Pending' },
-      CANCELLED: { c: 'bg-red-50 text-red-700 border-red-200', i: XMarkIcon, l: 'Cancelled' },
+      IN_TRANSIT: {
+        c: 'bg-blue-50 text-blue-700 border-blue-200',
+        i: TruckIcon,
+        l: 'In Transit',
+      },
+      RECEIVED: {
+        c: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        i: CheckCircleIcon,
+        l: 'Received',
+      },
+      PENDING: {
+        c: 'bg-slate-50 text-slate-700 border-slate-200',
+        i: TruckIcon,
+        l: 'Pending',
+      },
+      CANCELLED: {
+        c: 'bg-red-50 text-red-700 border-red-200',
+        i: XMarkIcon,
+        l: 'Cancelled',
+      },
     };
     return cfg[status] || cfg.PENDING;
   };
@@ -173,9 +263,12 @@ export default function BranchMovements() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 tracking-tight flex items-center gap-2">
-            <ArrowsRightLeftIcon className="w-7 h-7 text-slate-400" /> Stock Movements
+            <ArrowsRightLeftIcon className="w-7 h-7 text-slate-400" /> Stock
+            Movements
           </h1>
-          <p className="text-sm text-slate-500 mt-1">Manage incoming and outgoing gold transfers</p>
+          <p className="text-sm text-slate-500 mt-1">
+            Manage incoming and outgoing gold transfers
+          </p>
         </div>
         <motion.button
           whileHover={{ scale: 1.02 }}
@@ -190,7 +283,9 @@ export default function BranchMovements() {
       {movements.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-12 text-center">
           <ArrowsRightLeftIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500 font-medium">No stock movements recorded yet.</p>
+          <p className="text-slate-500 font-medium">
+            No stock movements recorded yet.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -201,22 +296,31 @@ export default function BranchMovements() {
             const isOutgoing = m.fromBranchId === user.branchId;
             const itemCount = m.itemIds?.length || 0;
             const isExpanded = expandedId === m.id;
-            const hasPeople = m.handedOverByName || m.carrierName || m.receivedByName;
+            const hasPeople =
+              m.handedOverByName || m.carrierName || m.receivedByName;
             const isAgentCarrier = m.carrierType === 'AGENT' && m.carrierId;
 
             return (
-              <div key={m.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+              <div
+                key={m.id}
+                className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+              >
                 <div className="px-6 py-5">
-                  
                   {/* Top Row: Status & Direction */}
                   <div className="flex flex-wrap items-center gap-2 mb-3">
-                    <span className={`text-[11px] px-2.5 py-1 rounded-md border font-semibold tracking-wide inline-flex items-center gap-1.5 ${b.c}`}>
+                    <span
+                      className={`text-[11px] px-2.5 py-1 rounded-md border font-semibold tracking-wide inline-flex items-center gap-1.5 ${b.c}`}
+                    >
                       <Icon className="w-3.5 h-3.5" /> {b.l.toUpperCase()}
                     </span>
-                    
-                    <span className={`text-[11px] font-bold tracking-wider px-2 py-1 rounded-md border ${
-                      isIncoming ? 'bg-slate-50 text-slate-700 border-slate-200' : 'bg-slate-50 text-slate-700 border-slate-200'
-                    }`}>
+
+                    <span
+                      className={`text-[11px] font-bold tracking-wider px-2 py-1 rounded-md border ${
+                        isIncoming
+                          ? 'bg-slate-50 text-slate-700 border-slate-200'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
                       {isIncoming ? '↓ INCOMING' : '↑ OUTGOING'}
                     </span>
 
@@ -230,44 +334,89 @@ export default function BranchMovements() {
                         {itemCount} item{itemCount > 1 ? 's' : ''}
                       </span>
                     )}
-                    <span className="text-xs text-slate-400 ml-auto font-mono">#{m.id.slice(-8).toUpperCase()}</span>
+                    <span className="text-xs text-slate-400 ml-auto font-mono">
+                      #{m.id.slice(-8).toUpperCase()}
+                    </span>
                   </div>
 
                   {/* Route & Core Data */}
                   <div className="mb-4">
                     <p className="text-sm text-slate-600">
-                      <span className="font-medium text-slate-900">{m.fromBranch?.name || 'External'}</span>
+                      <span className="font-medium text-slate-900">
+                        {m.fromBranch?.name || 'External'}
+                      </span>
                       <span className="mx-2 text-slate-300">→</span>
-                      <span className="font-medium text-slate-900">{m.toBranch?.name || 'External'}</span>
+                      <span className="font-medium text-slate-900">
+                        {m.toBranch?.name || 'External'}
+                      </span>
                     </p>
                     <div className="flex items-baseline gap-2 mt-1">
-                      <p className="text-xl font-bold text-slate-900">{m.weight.toFixed(3)}<span className="text-sm text-slate-400 font-normal ml-0.5">g</span></p>
-                      <p className="text-sm font-medium text-slate-500">({m.purity})</p>
+                      <p className="text-xl font-bold text-slate-900">
+                        {m.weight.toFixed(3)}
+                        <span className="text-sm text-slate-400 font-normal ml-0.5">
+                          g
+                        </span>
+                      </p>
+                      <p className="text-sm font-medium text-slate-500">
+                        ({m.purity})
+                      </p>
                     </div>
-                    {m.description && <p className="text-sm text-slate-500 mt-1">{m.description}</p>}
-                    <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">{new Date(m.createdAt).toLocaleString('en-GB')}</p>
+                    {m.description && (
+                      <p className="text-sm text-slate-500 mt-1">
+                        {m.description}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-400 mt-1 uppercase tracking-wide">
+                      {new Date(m.createdAt).toLocaleString('en-GB')}
+                    </p>
                   </div>
 
                   {/* People Chain */}
                   {hasPeople && (
                     <div className="mb-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">Handed over by</p>
-                        <p className="font-medium text-slate-900 text-sm truncate">{m.handedOverByName || '—'}</p>
-                        {m.handedOverByPhone && <p className="text-xs text-slate-500 truncate mt-0.5">{m.handedOverByPhone}</p>}
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">
+                          Handed over by
+                        </p>
+                        <p className="font-medium text-slate-900 text-sm truncate">
+                          {m.handedOverByName || '—'}
+                        </p>
+                        {m.handedOverByPhone && (
+                          <p className="text-xs text-slate-500 truncate mt-0.5">
+                            {m.handedOverByPhone}
+                          </p>
+                        )}
                       </div>
                       <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">Carried by</p>
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">
+                          Carried by
+                        </p>
                         <p className="font-medium text-slate-900 text-sm truncate">
                           {m.carrierName || '—'}
-                          {m.carrierType && <span className="ml-1.5 text-[10px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded">{m.carrierType}</span>}
+                          {m.carrierType && (
+                            <span className="ml-1.5 text-[10px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded">
+                              {m.carrierType}
+                            </span>
+                          )}
                         </p>
-                        {m.carrierPhone && <p className="text-xs text-slate-500 truncate mt-0.5">{m.carrierPhone}</p>}
+                        {m.carrierPhone && (
+                          <p className="text-xs text-slate-500 truncate mt-0.5">
+                            {m.carrierPhone}
+                          </p>
+                        )}
                       </div>
                       <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
-                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">Received by</p>
-                        <p className="font-medium text-slate-900 text-sm truncate">{m.receivedByName || '—'}</p>
-                        {m.receivedAt && <p className="text-xs text-slate-500 truncate mt-0.5">{new Date(m.receivedAt).toLocaleString('en-GB')}</p>}
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold mb-1">
+                          Received by
+                        </p>
+                        <p className="font-medium text-slate-900 text-sm truncate">
+                          {m.receivedByName || '—'}
+                        </p>
+                        {m.receivedAt && (
+                          <p className="text-xs text-slate-500 truncate mt-0.5">
+                            {new Date(m.receivedAt).toLocaleString('en-GB')}
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -276,32 +425,50 @@ export default function BranchMovements() {
                   <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
                     {itemCount > 0 && (
                       <button
-                        onClick={() => setExpandedId(isExpanded ? null : m.id)}
+                        onClick={() =>
+                          setExpandedId(isExpanded ? null : m.id)
+                        }
                         className="text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors flex items-center gap-1.5"
                       >
-                        {isExpanded ? (<><ChevronUpIcon className="w-4 h-4" /> Hide Items</>) : (<><ChevronDownIcon className="w-4 h-4" /> View Items</>)}
+                        {isExpanded ? (
+                          <>
+                            <ChevronUpIcon className="w-4 h-4" /> Hide Items
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDownIcon className="w-4 h-4" /> View Items
+                          </>
+                        )}
                       </button>
                     )}
 
                     {isOutgoing && m.status !== 'CANCELLED' && (
                       <button
                         onClick={() => handleDownloadNote(m, 'transfer')}
-                        disabled={downloadingSheet === `${m.id}-transfer`}
+                        disabled={
+                          downloadingSheet === `${m.id}-transfer`
+                        }
                         className="text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <ArrowDownTrayIcon className="w-4 h-4" />
-                        {downloadingSheet === `${m.id}-transfer` ? 'Preparing…' : 'Transfer Note'}
+                        {downloadingSheet === `${m.id}-transfer`
+                          ? 'Preparing…'
+                          : 'Transfer Note'}
                       </button>
                     )}
 
                     {isIncoming && m.status === 'RECEIVED' && (
                       <button
                         onClick={() => handleDownloadNote(m, 'receiving')}
-                        disabled={downloadingSheet === `${m.id}-receiving`}
+                        disabled={
+                          downloadingSheet === `${m.id}-receiving`
+                        }
                         className="text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg px-3 py-1.5 hover:bg-slate-50 transition-colors flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <ArrowDownTrayIcon className="w-4 h-4" />
-                        {downloadingSheet === `${m.id}-receiving` ? 'Preparing…' : 'Receiving Note'}
+                        {downloadingSheet === `${m.id}-receiving`
+                          ? 'Preparing…'
+                          : 'Receiving Note'}
                       </button>
                     )}
 
@@ -325,7 +492,9 @@ export default function BranchMovements() {
                       uploadedByName={m.transferNoteUploadedByName}
                       canUpload={isOutgoing}
                       isUploading={uploadingSheet[`${m.id}-transfer`]}
-                      onUpload={(file) => uploadNote(m.id, 'transfer', file)}
+                      onUpload={(file) =>
+                        uploadNote(m.id, 'transfer', file)
+                      }
                     />
 
                     <NoteBlock
@@ -336,7 +505,9 @@ export default function BranchMovements() {
                       uploadedByName={m.receivingNoteUploadedByName}
                       canUpload={isIncoming && m.status === 'RECEIVED'}
                       isUploading={uploadingSheet[`${m.id}-receiving`]}
-                      onUpload={(file) => uploadNote(m.id, 'receiving', file)}
+                      onUpload={(file) =>
+                        uploadNote(m.id, 'receiving', file)
+                      }
                     />
                   </div>
                 </div>
@@ -351,7 +522,10 @@ export default function BranchMovements() {
                       className="border-t border-slate-200 bg-slate-50 overflow-hidden"
                     >
                       <div className="p-5">
-                        <MovementItems movementId={m.id} onPreviewImage={setPreviewImage} />
+                        <MovementItems
+                          movementId={m.id}
+                          onPreviewImage={setPreviewImage}
+                        />
                       </div>
                     </motion.div>
                   )}
@@ -361,7 +535,14 @@ export default function BranchMovements() {
           })}
 
           {sheetData && (
-            <div style={{ position: 'fixed', left: '-10000px', top: 0, pointerEvents: 'none' }}>
+            <div
+              style={{
+                position: 'fixed',
+                left: '-10000px',
+                top: 0,
+                pointerEvents: 'none',
+              }}
+            >
               <MovementTransferNote
                 ref={sheetRef}
                 movement={sheetData.movement}
@@ -376,7 +557,10 @@ export default function BranchMovements() {
       <NewMovementModal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        onCreated={() => { setModalOpen(false); load(); }}
+        onCreated={() => {
+          setModalOpen(false);
+          load();
+        }}
         branchId={user?.branchId}
         branches={branches}
         userId={user?.id}
@@ -387,14 +571,27 @@ export default function BranchMovements() {
       <AnimatePresence>
         {previewImage && (
           <motion.div
-            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             className="fixed inset-0 bg-slate-900/95 backdrop-blur-sm z-[100] flex items-center justify-center p-4"
             onClick={() => setPreviewImage(null)}
           >
-            <button className="absolute top-6 right-6 text-slate-400 hover:text-white p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors">
+            <button
+              onClick={() => setPreviewImage(null)}
+              className="absolute top-6 right-6 text-slate-400 hover:text-white p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
+            >
               <XMarkIcon className="w-6 h-6" />
             </button>
-            <img src={previewImage} alt="Preview" className="max-w-full max-h-full object-contain rounded-lg shadow-2xl" onClick={(e) => e.stopPropagation()} />
+            <Image
+              src={previewImage}
+              alt="Preview"
+              width={1200}
+              height={900}
+              sizes="(max-width: 768px) 100vw, 768px"
+              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -403,11 +600,22 @@ export default function BranchMovements() {
 }
 
 /* ─────── Note Block sub-component ─────── */
-function NoteBlock({ label, subtitle, url, uploadedAt, uploadedByName, canUpload, isUploading, onUpload }) {
+function NoteBlock({
+  label,
+  subtitle,
+  url,
+  uploadedAt,
+  uploadedByName,
+  canUpload,
+  isUploading,
+  onUpload,
+}) {
   return (
     <div>
       <div className="flex items-baseline justify-between mb-2">
-        <p className="text-[11px] uppercase tracking-wide text-slate-700 font-bold">{label}</p>
+        <p className="text-[11px] uppercase tracking-wide text-slate-700 font-bold">
+          {label}
+        </p>
         <p className="text-[10px] text-slate-400">{subtitle}</p>
       </div>
 
@@ -415,29 +623,57 @@ function NoteBlock({ label, subtitle, url, uploadedAt, uploadedByName, canUpload
         <div className="flex items-center gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
           <CheckCircleIcon className="w-5 h-5 text-emerald-600 flex-shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-slate-900 truncate">Document Uploaded</p>
+            <p className="text-sm font-semibold text-slate-900 truncate">
+              Document Uploaded
+            </p>
             <p className="text-xs text-slate-500 truncate mt-0.5">
-              {uploadedByName || 'Staff'}{uploadedAt ? ` • ${new Date(uploadedAt).toLocaleDateString('en-GB')}` : ''}
+              {uploadedByName || 'Staff'}
+              {uploadedAt
+                ? ` • ${new Date(uploadedAt).toLocaleDateString('en-GB')}`
+                : ''}
             </p>
           </div>
-          <a href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-slate-700 bg-white border border-slate-300 px-3 py-1.5 rounded-md font-medium hover:bg-slate-100 transition-colors">
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-slate-700 bg-white border border-slate-300 px-3 py-1.5 rounded-md font-medium hover:bg-slate-100 transition-colors"
+          >
             View
           </a>
         </div>
       ) : canUpload ? (
-        <label className={`flex items-center justify-center gap-2 bg-white border-2 border-dashed border-slate-300 rounded-lg px-4 py-3 cursor-pointer transition-colors hover:border-slate-400 hover:bg-slate-50 ${isUploading ? 'opacity-60 pointer-events-none' : ''}`}>
+        <label
+          className={`flex items-center justify-center gap-2 bg-white border-2 border-dashed border-slate-300 rounded-lg px-4 py-3 cursor-pointer transition-colors hover:border-slate-400 hover:bg-slate-50 ${
+            isUploading ? 'opacity-60 pointer-events-none' : ''
+          }`}
+        >
           {isUploading ? (
             <>
               <div className="w-4 h-4 border-2 border-slate-600 border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs font-medium text-slate-600">Uploading…</span>
+              <span className="text-xs font-medium text-slate-600">
+                Uploading…
+              </span>
             </>
           ) : (
             <>
               <DocumentArrowUpIcon className="w-5 h-5 text-slate-400" />
-              <span className="text-xs font-medium text-slate-600">Upload signed {label}</span>
+              <span className="text-xs font-medium text-slate-600">
+                Upload signed {label}
+              </span>
             </>
           )}
-          <input type="file" accept="image/*,application/pdf" className="hidden" disabled={isUploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload(f); e.target.value = ''; }} />
+          <input
+            type="file"
+            accept="image/*,application/pdf"
+            className="hidden"
+            disabled={isUploading}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onUpload(f);
+              e.target.value = '';
+            }}
+          />
         </label>
       ) : (
         <div className="text-xs text-slate-400 text-center bg-slate-50 border border-dashed border-slate-200 rounded-lg px-4 py-3">
@@ -454,14 +690,28 @@ function MovementItems({ movementId, onPreviewImage }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`/api/branch/movements/${movementId}/items`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.success && Array.isArray(d.items)) setItems(d.items);
-        else setItems([]);
-      })
-      .catch(() => setItems([]))
-      .finally(() => setLoading(false));
+    let cancelled = false;
+
+    const loadItems = async () => {
+      try {
+        const r = await fetch(`/api/branch/movements/${movementId}/items`);
+        const d = await r.json();
+        if (!cancelled) {
+          if (d.success && Array.isArray(d.items)) setItems(d.items);
+          else setItems([]);
+        }
+      } catch {
+        if (!cancelled) setItems([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadItems();
+
+    return () => {
+      cancelled = true;
+    };
   }, [movementId]);
 
   if (loading) {
@@ -496,13 +746,15 @@ function MovementItems({ movementId, onPreviewImage }) {
               type="button"
               onClick={() => firstImg && onPreviewImage(firstImg)}
               disabled={!firstImg}
-              className="flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center disabled:cursor-default"
+              className="relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center disabled:cursor-default"
             >
               {firstImg ? (
-                <img
+                <Image
                   src={firstImg}
-                  alt={item.name}
-                  className="w-full h-full object-cover"
+                  alt={item.name || 'item'}
+                  fill
+                  sizes="80px"
+                  className="object-cover"
                 />
               ) : (
                 <PhotoIcon className="w-8 h-8 text-slate-300" />
@@ -526,11 +778,15 @@ function MovementItems({ movementId, onPreviewImage }) {
               <div className="mt-2 space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Gross:</span>{' '}
-                  <span className="font-medium text-slate-700">{item.grossWeight?.toFixed(2)}g</span>
+                  <span className="font-medium text-slate-700">
+                    {item.grossWeight?.toFixed(2)}g
+                  </span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-1">
                   <span className="text-slate-500">Net:</span>{' '}
-                  <span className="font-bold text-slate-900">{item.netWeight?.toFixed(2)}g</span>
+                  <span className="font-bold text-slate-900">
+                    {item.netWeight?.toFixed(2)}g
+                  </span>
                 </div>
               </div>
             </div>
@@ -569,33 +825,56 @@ function NewMovementModal({
   const [carrierName, setCarrierName] = useState('');
   const [carrierPhone, setCarrierPhone] = useState('');
 
+  // Reset form + load stock/agents when the modal opens.
   useEffect(() => {
     if (!isOpen || !branchId) return;
-    setLoading(true);
-    setSelected([]);
-    setToBranchId('');
-    setDescription('');
-    setHandedOverByName(userName || '');
-    setHandedOverByPhone('');
-    setCarrierType('AGENT');
-    setCarrierId('');
-    setCarrierName('');
-    setCarrierPhone('');
+    let cancelled = false;
 
-    Promise.all([
-      fetch(`/api/branch/stock-items?branchId=${branchId}`).then((r) => r.json()),
-      fetch('/api/users/agents').then((r) => r.json()).catch(() => ({})),
-    ])
-      .then(([stockRes, agentRes]) => {
-        if (stockRes.success && Array.isArray(stockRes.items)) setItems(stockRes.items);
-        else setItems([]);
-        if (agentRes.success) setAgents(agentRes.agents || []);
-      })
-      .finally(() => setLoading(false));
+    const loadData = async () => {
+      setLoading(true);
+      setSelected([]);
+      setToBranchId('');
+      setDescription('');
+      setHandedOverByName(userName || '');
+      setHandedOverByPhone('');
+      setCarrierType('AGENT');
+      setCarrierId('');
+      setCarrierName('');
+      setCarrierPhone('');
+
+      try {
+        const [stockRes, agentRes] = await Promise.all([
+          fetch(`/api/branch/stock-items?branchId=${branchId}`).then((r) =>
+            r.json()
+          ),
+          fetch('/api/users/agents')
+            .then((r) => r.json())
+            .catch(() => ({})),
+        ]);
+        if (!cancelled) {
+          if (stockRes.success && Array.isArray(stockRes.items)) {
+            setItems(stockRes.items);
+          } else {
+            setItems([]);
+          }
+          if (agentRes.success) setAgents(agentRes.agents || []);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadData();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, branchId, userName]);
 
   const toggleItem = (id) => {
-    setSelected((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
   const toggleAll = () => {
@@ -620,8 +899,10 @@ function NewMovementModal({
   const handleSubmit = async () => {
     if (selected.length === 0) return toast.error('Select at least one item');
     if (!toBranchId) return toast.error('Select a destination branch');
-    if (!handedOverByName.trim()) return toast.error('Enter who handed over the gold');
-    if (!carrierName.trim()) return toast.error('Enter who is carrying the gold');
+    if (!handedOverByName.trim())
+      return toast.error('Enter who handed over the gold');
+    if (!carrierName.trim())
+      return toast.error('Enter who is carrying the gold');
 
     setSubmitting(true);
     try {
@@ -673,18 +954,27 @@ function NewMovementModal({
           >
             <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-center flex-shrink-0">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">New Stock Movement</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Select items to send to another branch</p>
+                <h2 className="text-lg font-bold text-slate-900">
+                  New Stock Movement
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Select items to send to another branch
+                </p>
               </div>
-              <button onClick={onClose} className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 p-2 rounded-lg transition-colors">
+              <button
+                onClick={onClose}
+                className="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 p-2 rounded-lg transition-colors"
+              >
                 <XMarkIcon className="w-5 h-5" />
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-5">
-              
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 uppercase tracking-wide">Destination Branch <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5 uppercase tracking-wide">
+                  Destination Branch{' '}
+                  <span className="text-red-500">*</span>
+                </label>
                 <select
                   value={toBranchId}
                   onChange={(e) => setToBranchId(e.target.value)}
@@ -692,17 +982,26 @@ function NewMovementModal({
                 >
                   <option value="">Select destination...</option>
                   {branches.map((b) => (
-                    <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.code})
+                    </option>
                   ))}
                 </select>
               </div>
 
               <div>
                 <div className="flex justify-between items-center mb-2">
-                  <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">Available Items ({items.length})</p>
+                  <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
+                    Available Items ({items.length})
+                  </p>
                   {items.length > 0 && (
-                    <button onClick={toggleAll} className="text-xs text-slate-600 hover:text-slate-900 font-medium underline">
-                      {selected.length === items.length ? 'Deselect All' : 'Select All'}
+                    <button
+                      onClick={toggleAll}
+                      className="text-xs text-slate-600 hover:text-slate-900 font-medium underline"
+                    >
+                      {selected.length === items.length
+                        ? 'Deselect All'
+                        : 'Select All'}
                     </button>
                   )}
                 </div>
@@ -714,18 +1013,26 @@ function NewMovementModal({
                 ) : items.length === 0 ? (
                   <div className="text-center py-8 bg-slate-50 rounded-lg border border-slate-200">
                     <CubeIcon className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                    <p className="text-slate-500 text-sm font-medium">No items available in this branch.</p>
+                    <p className="text-slate-500 text-sm font-medium">
+                      No items available in this branch.
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                     {items.map((item) => {
                       const isSelected = selected.includes(item.id);
-                      const firstImg = Array.isArray(item.imageUrls) && item.imageUrls.length > 0 ? item.imageUrls[0] : null;
+                      const firstImg =
+                        Array.isArray(item.imageUrls) &&
+                        item.imageUrls.length > 0
+                          ? item.imageUrls[0]
+                          : null;
                       return (
                         <label
                           key={item.id}
                           className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
-                            isSelected ? 'border-slate-900 bg-slate-50 shadow-sm' : 'border-slate-200 hover:border-slate-300 bg-white'
+                            isSelected
+                              ? 'border-slate-900 bg-slate-50 shadow-sm'
+                              : 'border-slate-200 hover:border-slate-300 bg-white'
                           }`}
                         >
                           <input
@@ -740,25 +1047,48 @@ function NewMovementModal({
                               e.preventDefault();
                               if (firstImg) onPreviewImage(firstImg);
                             }}
-                            className="flex-shrink-0 w-12 h-12 rounded border border-slate-200 bg-slate-50 overflow-hidden"
+                            className="relative flex-shrink-0 w-12 h-12 rounded border border-slate-200 bg-slate-50 overflow-hidden"
                           >
                             {firstImg ? (
-                              <img src={firstImg} alt={item.name} className="w-full h-full object-cover" />
+                              <Image
+                                src={firstImg}
+                                alt={item.name || 'item'}
+                                fill
+                                sizes="48px"
+                                className="object-cover"
+                              />
                             ) : (
                               <PhotoIcon className="w-full h-full p-2.5 text-slate-300" />
                             )}
                           </button>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
-                              <p className="font-semibold text-slate-900 text-sm truncate">{item.name}</p>
-                              <span className="text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded">Qty: {item.count}</span>
+                              <p className="font-semibold text-slate-900 text-sm truncate">
+                                {item.name}
+                              </p>
+                              <span className="text-[10px] bg-slate-100 text-slate-600 border border-slate-200 px-1.5 py-0.5 rounded">
+                                Qty: {item.count}
+                              </span>
                             </div>
                             {item.order && (
-                              <p className="text-[11px] text-slate-500 mt-0.5">Order #{item.order.id.slice(-6)} • {item.purity || item.order.purity}</p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Order #{item.order.id.slice(-6)} •{' '}
+                                {item.purity || item.order.purity}
+                              </p>
                             )}
                             <div className="flex gap-4 text-[11px] mt-1.5">
-                              <span className="text-slate-500">Gross: <span className="font-medium text-slate-700">{item.grossWeight.toFixed(2)}g</span></span>
-                              <span className="text-slate-500">Net: <span className="font-bold text-slate-900">{item.netWeight.toFixed(2)}g</span></span>
+                              <span className="text-slate-500">
+                                Gross:{' '}
+                                <span className="font-medium text-slate-700">
+                                  {item.grossWeight.toFixed(2)}g
+                                </span>
+                              </span>
+                              <span className="text-slate-500">
+                                Net:{' '}
+                                <span className="font-bold text-slate-900">
+                                  {item.netWeight.toFixed(2)}g
+                                </span>
+                              </span>
                             </div>
                           </div>
                         </label>
@@ -771,28 +1101,42 @@ function NewMovementModal({
               {selected.length > 0 && (
                 <div className="bg-slate-50 rounded-lg p-3 grid grid-cols-3 gap-3 text-center border border-slate-200">
                   <div>
-                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">Items</p>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                      Items
+                    </p>
                     <p className="font-bold text-slate-900">{totalCount}</p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">Gross</p>
-                    <p className="font-bold text-slate-900">{totalGross.toFixed(2)}g</p>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                      Gross
+                    </p>
+                    <p className="font-bold text-slate-900">
+                      {totalGross.toFixed(2)}g
+                    </p>
                   </div>
                   <div>
-                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">Net</p>
-                    <p className="font-bold text-slate-900">{totalNet.toFixed(2)}g</p>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500 font-semibold">
+                      Net
+                    </p>
+                    <p className="font-bold text-slate-900">
+                      {totalNet.toFixed(2)}g
+                    </p>
                   </div>
                 </div>
               )}
 
               <div className="border-t border-slate-200 pt-5 space-y-4">
                 <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
-                  <UserCircleIcon className="w-4 h-4 text-slate-500" /> Handover & Carrier Details
+                  <UserCircleIcon className="w-4 h-4 text-slate-500" /> Handover
+                  &amp; Carrier Details
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Handed over by <span className="text-red-500">*</span></label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Handed over by{' '}
+                      <span className="text-red-500">*</span>
+                    </label>
                     <input
                       type="text"
                       value={handedOverByName}
@@ -802,7 +1146,9 @@ function NewMovementModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Handover phone</label>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Handover phone
+                    </label>
                     <input
                       type="tel"
                       value={handedOverByPhone}
@@ -814,7 +1160,9 @@ function NewMovementModal({
                 </div>
 
                 <div className="space-y-3">
-                  <label className="block text-xs font-medium text-slate-700">Carried by <span className="text-red-500">*</span></label>
+                  <label className="block text-xs font-medium text-slate-700">
+                    Carried by <span className="text-red-500">*</span>
+                  </label>
 
                   <div className="flex flex-wrap gap-2">
                     {['AGENT', 'STAFF', 'COURIER', 'OTHER'].map((t) => (
@@ -836,12 +1184,16 @@ function NewMovementModal({
                   {carrierType === 'AGENT' && (
                     <select
                       value={carrierId}
-                      onChange={(e) => handleCarrierAgentChange(e.target.value)}
+                      onChange={(e) =>
+                        handleCarrierAgentChange(e.target.value)
+                      }
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-slate-900 outline-none"
                     >
                       <option value="">Select an agent...</option>
                       {agents.map((a) => (
-                        <option key={a.id} value={a.id}>{a.name} ({a.phone})</option>
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({a.phone})
+                        </option>
                       ))}
                     </select>
                   )}
@@ -866,7 +1218,9 @@ function NewMovementModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Description (optional)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Description (optional)
+                </label>
                 <input
                   type="text"
                   value={description}
@@ -886,7 +1240,13 @@ function NewMovementModal({
               </button>
               <button
                 onClick={handleSubmit}
-                disabled={submitting || selected.length === 0 || !toBranchId || !handedOverByName.trim() || !carrierName.trim()}
+                disabled={
+                  submitting ||
+                  selected.length === 0 ||
+                  !toBranchId ||
+                  !handedOverByName.trim() ||
+                  !carrierName.trim()
+                }
                 className="flex-[2] bg-slate-900 text-white font-medium py-2.5 rounded-lg shadow-sm hover:bg-slate-800 disabled:opacity-50 transition-colors flex items-center justify-center gap-2 text-sm"
               >
                 {submitting ? (

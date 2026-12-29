@@ -11,7 +11,7 @@ import {
 import toast from 'react-hot-toast';
 import PurchaseReceipt from './PurchaseReceipt';
 import { downloadReceipt } from '../../lib/downloadReceipt';
-import { computeAdjustedItems } from '../../lib/orderAmounts'; // ← NEW
+import { computeAdjustedItems } from '../../lib/orderAmounts';
 
 export default function ReceiptModal({
   isOpen,
@@ -26,23 +26,36 @@ export default function ReceiptModal({
   const [order, setOrder] = useState(initialOrder);
   const [loading, setLoading] = useState(false);
 
+  // Reset to the passed-in order when the modal opens or the order id changes.
+  // This is derived state written back to state, so it is done during render
+  // via the "adjust state on prop change" pattern rather than in an effect.
+  const [lastId, setLastId] = useState(initialOrder?.id);
+  if (isOpen && initialOrder?.id !== lastId) {
+    setLastId(initialOrder?.id);
+    setOrder(initialOrder);
+  }
+
   // 🔄 Fetch the FULL order when the modal opens
   useEffect(() => {
     if (!isOpen || !initialOrder?.id) return;
-    setOrder(initialOrder);
-
     let cancelled = false;
-    setLoading(true);
 
-    fetch(`/api/orders/${initialOrder.id}/receipt`)
-      .then((r) => r.json())
-      .then((d) => {
+    const loadOrder = async () => {
+      setLoading(true);
+      try {
+        const r = await fetch(`/api/orders/${initialOrder.id}/receipt`);
+        const d = await r.json();
         if (cancelled) return;
         if (d.success && d.order) setOrder(d.order);
         else console.warn('Receipt fetch returned no data:', d);
-      })
-      .catch((err) => console.error('Receipt fetch error:', err))
-      .finally(() => !cancelled && setLoading(false));
+      } catch (err) {
+        if (!cancelled) console.error('Receipt fetch error:', err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadOrder();
 
     return () => {
       cancelled = true;
@@ -56,7 +69,7 @@ export default function ReceiptModal({
     return {
       ...order,
       items: adjustedItems,
-      _adjustedSubtotal: adjustedSubtotal, // PurchaseReceipt reads this
+      _adjustedSubtotal: adjustedSubtotal,
     };
   }, [order]);
 
@@ -64,7 +77,9 @@ export default function ReceiptModal({
     if (!receiptRef.current) return;
     setDownloading(true);
     try {
-      const filename = `GoldCentro-Receipt-${order?.id?.slice(-8) || 'order'}.pdf`;
+      const filename = `GoldCentro-Receipt-${
+        order?.id?.slice(-8) || 'order'
+      }.pdf`;
       await downloadReceipt('purchase-receipt', filename);
       toast.success('Receipt downloaded');
     } catch (err) {
@@ -116,7 +131,6 @@ export default function ReceiptModal({
           {/* Body */}
           <div className="flex-1 overflow-y-auto p-4 md:p-6 bg-gray-50">
             <div className="bg-white shadow-md rounded-lg p-4">
-              {/* ⬇ pass the adjusted order */}
               <PurchaseReceipt ref={receiptRef} order={displayOrder} />
             </div>
           </div>
@@ -146,7 +160,7 @@ export default function ReceiptModal({
                 ) : (
                   <>
                     <CheckCircleIcon className="w-5 h-5" />
-                    Acknowledge & Accept
+                    Acknowledge &amp; Accept
                   </>
                 )}
               </button>

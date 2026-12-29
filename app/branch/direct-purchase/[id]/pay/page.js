@@ -1,4 +1,3 @@
-// app/branch/direct-purchase/[id]/pay/page.js
 'use client';
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -72,10 +71,15 @@ export default function PaymentPage() {
 
   // ───────── Load order ─────────
   useEffect(() => {
-    fetch(`/api/branch/direct-purchase/${id}`)
-      .then((r) => r.json())
-      .then((d) => {
+    if (!id) return;
+    let cancelled = false;
+
+    const loadOrder = async () => {
+      try {
+        const r = await fetch(`/api/branch/direct-purchase/${id}`);
+        const d = await r.json();
         if (!d.success) throw new Error(d.error);
+        if (cancelled) return;
         setOrder(d.order);
         // Pre-fill customer bank details if they exist
         if (d.order.customer?.bankAccountNo) {
@@ -86,9 +90,18 @@ export default function PaymentPage() {
             bankName: d.order.customer.bankName || '',
           });
         }
-      })
-      .catch((err) => toast.error(err.message))
-      .finally(() => setLoading(false));
+      } catch (err) {
+        if (!cancelled) toast.error(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadOrder();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const updateBank = (k, v) => setBankDetails((p) => ({ ...p, [k]: v }));
@@ -106,16 +119,28 @@ export default function PaymentPage() {
   const handlePay = async () => {
     // Basic client-side validation (server re-validates)
     if (paymentMode === 'BANK_TRANSFER') {
-      if (!bankDetails.accountName || !bankDetails.accountNo || !bankDetails.ifsc) {
-        return toast.error('Please fill account holder name, account number, and IFSC');
+      if (
+        !bankDetails.accountName ||
+        !bankDetails.accountNo ||
+        !bankDetails.ifsc
+      ) {
+        return toast.error(
+          'Please fill account holder name, account number, and IFSC'
+        );
       }
     }
     if (paymentMode === 'UPI' && !upiDetails.upiId) {
       return toast.error('Please enter the customer UPI ID');
     }
     if (paymentMode === 'CHEQUE') {
-      if (!chequeDetails.chequeNo || !chequeDetails.bankName || !chequeDetails.chequeDate) {
-        return toast.error('Please fill cheque number, bank name, and cheque date');
+      if (
+        !chequeDetails.chequeNo ||
+        !chequeDetails.bankName ||
+        !chequeDetails.chequeDate
+      ) {
+        return toast.error(
+          'Please fill cheque number, bank name, and cheque date'
+        );
       }
     }
 
@@ -171,7 +196,9 @@ export default function PaymentPage() {
 
       {/* Header */}
       <div className="bg-white p-6 rounded-3xl shadow-lg border-t-4 border-green-500">
-        <h1 className="text-2xl font-bold text-gray-900 text-center">Final Payment</h1>
+        <h1 className="text-2xl font-bold text-gray-900 text-center">
+          Final Payment
+        </h1>
         <p className="text-sm text-gray-500 mt-1 text-center">
           Order #{order.id.slice(-8).toUpperCase()}
         </p>
@@ -221,10 +248,14 @@ export default function PaymentPage() {
       {/* ── Mode-specific fields ── */}
       {paymentMode === 'BANK_TRANSFER' && (
         <div className="bg-white p-5 rounded-2xl shadow-md space-y-3">
-          <p className="text-sm font-semibold text-gray-700">Customer Bank Details</p>
+          <p className="text-sm font-semibold text-gray-700">
+            Customer Bank Details
+          </p>
 
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Account Holder Name *</label>
+            <label className="block text-xs text-gray-500 mb-1">
+              Account Holder Name *
+            </label>
             <input
               type="text"
               value={bankDetails.accountName}
@@ -236,21 +267,29 @@ export default function PaymentPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Account Number *</label>
+              <label className="block text-xs text-gray-500 mb-1">
+                Account Number *
+              </label>
               <input
                 type="text"
                 value={bankDetails.accountNo}
-                onChange={(e) => updateBank('accountNo', e.target.value.replace(/\s/g, ''))}
+                onChange={(e) =>
+                  updateBank('accountNo', e.target.value.replace(/\s/g, ''))
+                }
                 placeholder="Bank account number"
                 className="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm focus:border-yellow-500 outline-none font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs text-gray-500 mb-1">IFSC Code *</label>
+              <label className="block text-xs text-gray-500 mb-1">
+                IFSC Code *
+              </label>
               <input
                 type="text"
                 value={bankDetails.ifsc}
-                onChange={(e) => updateBank('ifsc', e.target.value.toUpperCase())}
+                onChange={(e) =>
+                  updateBank('ifsc', e.target.value.toUpperCase())
+                }
                 placeholder="e.g. HDFC0001234"
                 maxLength={11}
                 className="w-full border-2 border-gray-200 rounded-lg px-3 py-2 text-sm focus:border-yellow-500 outline-none font-mono uppercase"
@@ -259,7 +298,9 @@ export default function PaymentPage() {
           </div>
 
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Bank Name (optional)</label>
+            <label className="block text-xs text-gray-500 mb-1">
+              Bank Name (optional)
+            </label>
             <input
               type="text"
               value={bankDetails.bankName}
@@ -278,8 +319,8 @@ export default function PaymentPage() {
                 className="mt-0.5 w-4 h-4 accent-yellow-500"
               />
               <span>
-                Save these bank details to the customer's profile for future
-                transactions.
+                Save these bank details to the customer&apos;s profile for
+                future transactions.
               </span>
             </label>
           )}
@@ -290,7 +331,9 @@ export default function PaymentPage() {
         <div className="bg-white p-5 rounded-2xl shadow-md space-y-3">
           <p className="text-sm font-semibold text-gray-700">UPI Details</p>
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Customer UPI ID *</label>
+            <label className="block text-xs text-gray-500 mb-1">
+              Customer UPI ID *
+            </label>
             <input
               type="text"
               value={upiDetails.upiId}
@@ -311,7 +354,9 @@ export default function PaymentPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Cheque Number *</label>
+              <label className="block text-xs text-gray-500 mb-1">
+                Cheque Number *
+              </label>
               <input
                 type="text"
                 value={chequeDetails.chequeNo}
@@ -321,7 +366,9 @@ export default function PaymentPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-gray-500 mb-1">Cheque Date *</label>
+              <label className="block text-xs text-gray-500 mb-1">
+                Cheque Date *
+              </label>
               <input
                 type="date"
                 value={chequeDetails.chequeDate}
@@ -332,7 +379,9 @@ export default function PaymentPage() {
           </div>
 
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Cheque Bank Name *</label>
+            <label className="block text-xs text-gray-500 mb-1">
+              Cheque Bank Name *
+            </label>
             <input
               type="text"
               value={chequeDetails.bankName}

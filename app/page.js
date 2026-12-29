@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef,  Fragment } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from './context/AuthContext';
 import { getSocket } from '../lib/socket';
@@ -13,7 +14,7 @@ import { QRCodeCanvas as QRCode } from 'qrcode.react';
 import { XMarkIcon } from '@heroicons/react/24/outline';
 
 export default function HomePage() {
-  const { user, setUser } = useAuth(); // Added setUser from context
+  const { user, setUser } = useAuth();
   // ---- State ----
   const [rate, setRate] = useState(null);
   const [weight, setWeight] = useState('');
@@ -36,43 +37,54 @@ export default function HomePage() {
   // ---- Animation state ----
   const [sellVisible, setSellVisible] = useState(false);
   const sellRef = useRef(null);
-  const [particles, setParticles] = useState([]);
 
-  // ---- Fetch rate & socket ----
-  // ---- Fetch rate & socket ----
-useEffect(() => {
-  fetch('/api/rates/current')
-    .then((res) => res.json())
-    .then((data) => {
-      if (data.success) {
-        setRate(data.rate);
-        // default purity = first available karat from rates JSON
-        const keys = Object.keys(data.rate?.rates || {});
-        if (keys.length > 0) setPurity(keys[0]);
-      } else {
-        toast.error('Failed to load rates');
-      }
-    })
-    .catch(() => toast.error('Network error'));
-
-  const socket = getSocket();
-  socket.emit('join-room', 'customer');
-  socket.on('rate-updated', (newRate) => {
-    setRate(newRate);
-    toast.success('Admin updated the gold rate!', { icon: '📈' });
-  });
-  return () => socket.off('rate-updated');
-}, []);
-
-  // ---- Generate particle positions ----
-  useEffect(() => {
-    const newParticles = Array.from({ length: 20 }, () => ({
+  // Particle positions are random but only need to be generated once.
+  // Use a lazy state initializer so we don't need an effect + setState.
+  const [particles] = useState(() =>
+    Array.from({ length: 20 }, () => ({
       x: Math.random() * 100,
       y: Math.random() * 100,
       size: 4 + Math.random() * 8,
       duration: 8 + Math.random() * 10,
-    }));
-    setParticles(newParticles);
+    }))
+  );
+
+  // ---- Fetch rate & socket ----
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadRates = async () => {
+      try {
+        const res = await fetch('/api/rates/current');
+        const data = await res.json();
+        if (cancelled) return;
+        if (data.success) {
+          setRate(data.rate);
+          // default purity = first available karat from rates JSON
+          const keys = Object.keys(data.rate?.rates || {});
+          if (keys.length > 0) setPurity(keys[0]);
+        } else {
+          toast.error('Failed to load rates');
+        }
+      } catch {
+        if (!cancelled) toast.error('Network error');
+      }
+    };
+
+    loadRates();
+
+    const socket = getSocket();
+    socket.emit('join-room', 'customer');
+    const onRateUpdated = (newRate) => {
+      setRate(newRate);
+      toast.success('Admin updated the gold rate!', { icon: '📈' });
+    };
+    socket.on('rate-updated', onRateUpdated);
+
+    return () => {
+      cancelled = true;
+      socket.off('rate-updated', onRateUpdated);
+    };
   }, []);
 
   // ---- Intersection Observer ----
@@ -93,143 +105,144 @@ useEffect(() => {
 
   // ---- Business logic ----
   const calculateEstimate = () => {
-  if (!rate || !rate.rates || !weight) return;
-  const pricePerGram = rate.rates[purity] || 0;
-  setEstimated(parseFloat(weight) * pricePerGram);
-};
+    if (!rate || !rate.rates || !weight) return;
+    const pricePerGram = rate.rates[purity] || 0;
+    setEstimated(parseFloat(weight) * pricePerGram);
+  };
 
   // ---- Proceed with sell after login ----
-  // ---- Proceed with sell after login ----
-const proceedWithSell = async (userId) => {
-  setLoading(true);
-  setError('');
-  try {
-    const createRes = await fetch('/api/orders/create', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        customerId: userId, 
-        weight: parseFloat(weight),
-        purity,
-        estimatedTotal: estimated,
-        lat: 28.6139,
-        lng: 77.2090,
-      }),
-    });
-    const createData = await createRes.json();
-    if (!createRes.ok) throw new Error(createData.error);
+  const proceedWithSell = async (userId) => {
+    setLoading(true);
+    setError('');
+    try {
+      const createRes = await fetch('/api/orders/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: userId,
+          weight: parseFloat(weight),
+          purity,
+          estimatedTotal: estimated,
+          lat: 28.6139,
+          lng: 77.209,
+        }),
+      });
+      const createData = await createRes.json();
+      if (!createRes.ok) throw new Error(createData.error);
 
-    setOrderId(createData.order.id);
-    setQrSecret(createData.order.qrSecret);
+      setOrderId(createData.order.id);
+      setQrSecret(createData.order.qrSecret);
 
-    const otpRes = await fetch('/api/otp/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId }),
-    });
-    const otpData = await otpRes.json();
-    if (!otpRes.ok) throw new Error(otpData.error);
+      const otpRes = await fetch('/api/otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId }),
+      });
+      const otpData = await otpRes.json();
+      if (!otpRes.ok) throw new Error(otpData.error);
 
-    setStep('OTP');
-    window._tempOrderId = createData.order.id;
-    toast.success(
-  process.env.NODE_ENV === 'development' && otpData.dummyCode
-    ? `DEV OTP: ${otpData.dummyCode}`
-    : 'OTP sent to your registered mobile',
-  { duration: 6000 }
-);
-  } catch (err) {
-    setError(err.message);
-    toast.error(err.message);
-  } finally {
-    setLoading(false);
-  }
-};
+      setStep('OTP');
+      window._tempOrderId = createData.order.id;
+      toast.success(
+        process.env.NODE_ENV === 'development' && otpData.dummyCode
+          ? `DEV OTP: ${otpData.dummyCode}`
+          : 'OTP sent to your registered mobile',
+        { duration: 6000 }
+      );
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // ---- Handle Sell button ----
- const handleSell = async () => {
-  if (!user) {
-     router.push('/login/customer?next=/');
-    return;
-  }
-  await proceedWithSell(user.id);
-};
+  const handleSell = async () => {
+    if (!user) {
+      router.push('/login/customer?next=/');
+      return;
+    }
+    await proceedWithSell(user.id);
+  };
 
   // ---- Login & then sell ----
   const handleLoginAndSell = async (e) => {
-  e.preventDefault();
-  setLoginLoading(true);
-  setLoginError('');
-  try {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: loginPhone, name: loginName, role: 'CUSTOMER' }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Login failed');
+    e.preventDefault();
+    setLoginLoading(true);
+    setLoginError('');
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: loginPhone,
+          name: loginName,
+          role: 'CUSTOMER',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Login failed');
 
-    // Update AuthContext
-    setUser(data.user);
+      // Update AuthContext
+      setUser(data.user);
 
-    setShowLoginModal(false);
-    setLoginName('');
-    setLoginPhone('');
-    // Proceed with sell using the newly logged-in user's ID
-    await proceedWithSell(data.user.id);
-  } catch (err) {
-    setLoginError(err.message);
-  } finally {
-    setLoginLoading(false);
-  }
-};
+      setShowLoginModal(false);
+      setLoginName('');
+      setLoginPhone('');
+      // Proceed with sell using the newly logged-in user's ID
+      await proceedWithSell(data.user.id);
+    } catch (err) {
+      setLoginError(err.message);
+    } finally {
+      setLoginLoading(false);
+    }
+  };
 
   // ---- Verify OTP ----
- const verifyOtp = async (code) => {
-  setLoading(true);
-  try {
-    // 1. Get orderId from multiple sources
-    const orderId = window._tempOrderId || sessionStorage.getItem('pendingOrderId');
-    if (!orderId) {
-      throw new Error('Order ID missing. Please restart the sell process.');
+  const verifyOtp = async (code) => {
+    setLoading(true);
+    try {
+      // 1. Get orderId from multiple sources
+      const orderId =
+        window._tempOrderId || sessionStorage.getItem('pendingOrderId');
+      if (!orderId) {
+        throw new Error('Order ID missing. Please restart the sell process.');
+      }
+
+      // 2. Ensure user is available
+      if (!user || !user.id) {
+        throw new Error('User not logged in. Please login again.');
+      }
+
+      // 3. Debug: log the payload
+      console.log('🔍 Verifying OTP with:', { userId: user.id, code, orderId });
+
+      const res = await fetch('/api/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user.id,
+          code,
+          orderId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Verification failed');
+
+      // Clear session storage after success
+      sessionStorage.removeItem('pendingOrderId');
+
+      setStep('SUCCESS');
+      toast.success('Order placed! Admin will assign an agent.', { icon: '🎉' });
+    } catch (err) {
+      setError(err.message);
+      toast.error(err.message);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    // 2. Ensure user is available
-    if (!user || !user.id) {
-      throw new Error('User not logged in. Please login again.');
-    }
-
-    // 3. Debug: log the payload
-    console.log('🔍 Verifying OTP with:', { userId: user.id, code, orderId });
-
-    const res = await fetch('/api/otp/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId: user.id,
-        code,
-        orderId,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Verification failed');
-
-    // Clear session storage after success
-    sessionStorage.removeItem('pendingOrderId');
-
-    // Emit socket event to admin
-    // const socket = getSocket();
-    // socket.emit('new-order', { orderId });
-
-    setStep('SUCCESS');
-    toast.success('Order placed! Admin will assign an agent.', { icon: '🎉' });
-  } catch (err) {
-    setError(err.message);
-    toast.error(err.message);
-  } finally {
-    setLoading(false);
-  }
-};
   // ---- Card data ----
   const cardData = [
     { id: 1, title: 'Trusted Since 1990', desc: 'Over 30 years of transparent dealings.' },
@@ -251,8 +264,9 @@ const proceedWithSell = async (userId) => {
           className="bg-white/80 backdrop-blur-md p-8 rounded-3xl shadow-2xl max-w-md w-full text-center border border-white/20"
         >
           <h2 className="text-3xl font-bold text-black">Enter OTP</h2>
-          <p className="text-sm text-gray-500 mt-1">We sent a code to your registered number</p>
-          {/* <p className="text-xs text-amber-500 mt-1">Dummy: 123456</p> */}
+          <p className="text-sm text-gray-500 mt-1">
+            We sent a code to your registered number
+          </p>
           <div className="mt-6 flex justify-center gap-3" id="otp-container">
             {[0, 1, 2, 3, 4, 5].map((i) => (
               <input
@@ -268,7 +282,9 @@ const proceedWithSell = async (userId) => {
                   }
                   const container = document.getElementById('otp-container');
                   const inputs = container.querySelectorAll('input');
-                  const fullCode = Array.from(inputs).map((inp) => inp.value).join('');
+                  const fullCode = Array.from(inputs)
+                    .map((inp) => inp.value)
+                    .join('');
                   if (fullCode.length === 6) verifyOtp(fullCode);
                 }}
                 onKeyDown={(e) => {
@@ -288,7 +304,9 @@ const proceedWithSell = async (userId) => {
             onClick={() => {
               const container = document.getElementById('otp-container');
               const inputs = container.querySelectorAll('input');
-              const code = Array.from(inputs).map((inp) => inp.value).join('');
+              const code = Array.from(inputs)
+                .map((inp) => inp.value)
+                .join('');
               if (code.length === 6) verifyOtp(code);
             }}
             disabled={loading}
@@ -320,12 +338,17 @@ const proceedWithSell = async (userId) => {
           >
             ✅
           </motion.div>
-          <h2 className="text-3xl font-bold text-green-600">Order Placed Successfully!</h2>
-          <p className="text-gray-600 mt-2">Our team will contact you shortly.</p>
+          <h2 className="text-3xl font-bold text-green-600">
+            Order Placed Successfully!
+          </h2>
+          <p className="text-gray-600 mt-2">
+            Our team will contact you shortly.
+          </p>
 
           <div className="mt-6 flex flex-col items-center">
             <p className="text-sm text-gray-500 mb-2">
-              <span className="font-semibold">Order ID:</span> {orderId?.slice(-8) || 'N/A'}
+              <span className="font-semibold">Order ID:</span>{' '}
+              {orderId?.slice(-8) || 'N/A'}
             </p>
             <div className="bg-white p-4 rounded-2xl shadow-xl border-2 border-yellow-300 inline-block">
               {qrSecret && orderId ? (
@@ -341,7 +364,8 @@ const proceedWithSell = async (userId) => {
               )}
             </div>
             <p className="text-xs text-gray-500 mt-3 max-w-xs">
-              📱 Please keep this screen open. Our agent will scan this QR code upon arrival.
+              📱 Please keep this screen open. Our agent will scan this QR code
+              upon arrival.
             </p>
             <button
               onClick={() => {
@@ -373,24 +397,24 @@ const proceedWithSell = async (userId) => {
               Back to Home
             </motion.button>
 
-           <motion.button
-  whileHover={{ scale: 1.05 }}
-  whileTap={{ scale: 0.95 }}
-  onClick={() => {
-    // keep the order/QR info so the /order page can read it
-    if (orderId && qrSecret) {
-      localStorage.setItem(
-        'goldOrder',
-        JSON.stringify({ orderId, qrSecret })
-      );
-    }
-    toast.success('Opening your QR…');
-    router.push('/orders');
-  }}
-  className="bg-gray-200 text-gray-700 px-4 py-3 rounded-full font-medium hover:bg-gray-300 transition"
->
-  View QR
-</motion.button>
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => {
+                // keep the order/QR info so the /order page can read it
+                if (orderId && qrSecret) {
+                  localStorage.setItem(
+                    'goldOrder',
+                    JSON.stringify({ orderId, qrSecret })
+                  );
+                }
+                toast.success('Opening your QR…');
+                router.push('/orders');
+              }}
+              className="bg-gray-200 text-gray-700 px-4 py-3 rounded-full font-medium hover:bg-gray-300 transition"
+            >
+              View QR
+            </motion.button>
           </div>
         </motion.div>
         <Toaster position="top-center" />
@@ -405,25 +429,25 @@ const proceedWithSell = async (userId) => {
 
       {/* ===== RATE TICKER ===== */}
       {rate && rate.rates && (
-  <div className="w-full bg-black text-yellow-400 py-3 overflow-hidden whitespace-nowrap">
-    <motion.div
-      className="inline-block"
-      animate={{ x: ['100%', '-100%'] }}
-      transition={{ repeat: Infinity, duration: 25, ease: 'linear' }}
-    >
-      <span className="mx-8 font-bold text-sm md:text-base">
-        💰{' '}
-        {Object.entries(rate.rates).map(([karat, value], i) => (
-          <Fragment key={karat}>
-            {i > 0 && <>&nbsp;|&nbsp;</>}
-            {karat}: ₹{value}/gm
-          </Fragment>
-        ))}
-        &nbsp;|&nbsp; Gold Centro – Best Prices, Transparent Dealings
-      </span>
-    </motion.div>
-  </div>
-)}
+        <div className="w-full bg-black text-yellow-400 py-3 overflow-hidden whitespace-nowrap">
+          <motion.div
+            className="inline-block"
+            animate={{ x: ['100%', '-100%'] }}
+            transition={{ repeat: Infinity, duration: 25, ease: 'linear' }}
+          >
+            <span className="mx-8 font-bold text-sm md:text-base">
+              💰{' '}
+              {Object.entries(rate.rates).map(([karat, value], i) => (
+                <Fragment key={karat}>
+                  {i > 0 && <>&nbsp;|&nbsp;</>}
+                  {karat}: ₹{value}/gm
+                </Fragment>
+              ))}
+              &nbsp;|&nbsp; Gold Centro – Best Prices, Transparent Dealings
+            </span>
+          </motion.div>
+        </div>
+      )}
 
       {/* ===== HERO ===== */}
       <section className="relative w-full h-screen md:h-[90vh] overflow-hidden">
@@ -452,14 +476,18 @@ const proceedWithSell = async (userId) => {
             transition={{ delay: 0.3, duration: 0.8 }}
             className="text-lg md:text-2xl text-white/90 mt-4 max-w-2xl"
           >
-            The most trusted name for selling old gold. Get the best price with complete transparency.
+            The most trusted name for selling old gold. Get the best price with
+            complete transparency.
           </motion.p>
           <motion.a
             href="#sell-section"
             initial={{ opacity: 0, scale: 0.8 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.6, type: 'spring', stiffness: 200 }}
-            whileHover={{ scale: 1.08, boxShadow: '0 0 30px rgba(251, 191, 36, 0.5)' }}
+            whileHover={{
+              scale: 1.08,
+              boxShadow: '0 0 30px rgba(251, 191, 36, 0.5)',
+            }}
             whileTap={{ scale: 0.95 }}
             className="mt-8 inline-block bg-gradient-to-r from-yellow-400 to-amber-500 text-black font-bold px-10 py-5 rounded-full text-lg shadow-2xl transition-all duration-300"
           >
@@ -524,45 +552,50 @@ const proceedWithSell = async (userId) => {
                 Sell Your Gold
               </motion.h2>
               <p className="text-gray-600 mt-3 text-lg">
-                Get an instant estimate – our agent will visit you at your convenience.
+                Get an instant estimate – our agent will visit you at your
+                convenience.
               </p>
             </div>
 
             {rate && rate.rates && (
-  <motion.div
-    initial={{ opacity: 0, scale: 0.95 }}
-    animate={sellVisible ? { opacity: 1, scale: 1 } : {}}
-    transition={{ delay: 0.4 }}
-    className="bg-yellow-100/80 backdrop-blur-sm p-4 rounded-2xl border-l-4 border-yellow-600 mb-6 flex items-center gap-4 shadow-lg"
-  >
-    <span className="text-3xl">📈</span>
-    <div>
-      <p className="text-sm text-gray-700">Today's Buying Rate</p>
-      <p className="text-lg font-bold text-yellow-700 flex flex-wrap items-center gap-x-2 gap-y-1">
-        {Object.entries(rate.rates).map(([karat, value], i) => (
-          <Fragment key={karat}>
-            {i > 0 && <span className="text-gray-400">|</span>}
-            <span>{karat}:</span>
-            <span className="inline-flex items-center gap-1">
-              ₹
-              <AnimatedCounter
-                key={`${karat}-${value}`}
-                value={value}
-                className="text-amber-600 font-black text-xl"
-              />
-              <span className="text-sm font-normal text-gray-600">/gm</span>
-            </span>
-          </Fragment>
-        ))}
-      </p>
-      {rate.serviceChargePercent > 0 && (
-        <p className="text-xs text-gray-500 mt-1">
-          Service charge: {rate.serviceChargePercent}%
-        </p>
-      )}
-    </div>
-  </motion.div>
-)}
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={sellVisible ? { opacity: 1, scale: 1 } : {}}
+                transition={{ delay: 0.4 }}
+                className="bg-yellow-100/80 backdrop-blur-sm p-4 rounded-2xl border-l-4 border-yellow-600 mb-6 flex items-center gap-4 shadow-lg"
+              >
+                <span className="text-3xl">📈</span>
+                <div>
+                  <p className="text-sm text-gray-700">
+                    Today&apos;s Buying Rate
+                  </p>
+                  <p className="text-lg font-bold text-yellow-700 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    {Object.entries(rate.rates).map(([karat, value], i) => (
+                      <Fragment key={karat}>
+                        {i > 0 && <span className="text-gray-400">|</span>}
+                        <span>{karat}:</span>
+                        <span className="inline-flex items-center gap-1">
+                          ₹
+                          <AnimatedCounter
+                            key={`${karat}-${value}`}
+                            value={value}
+                            className="text-amber-600 font-black text-xl"
+                          />
+                          <span className="text-sm font-normal text-gray-600">
+                            /gm
+                          </span>
+                        </span>
+                      </Fragment>
+                    ))}
+                  </p>
+                  {rate.serviceChargePercent > 0 && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      Service charge: {rate.serviceChargePercent}%
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            )}
 
             <motion.div
               initial={{ opacity: 0, y: 30 }}
@@ -570,33 +603,41 @@ const proceedWithSell = async (userId) => {
               transition={{ delay: 0.5 }}
               className="bg-white/90 backdrop-blur-md p-6 md:p-8 rounded-3xl shadow-2xl border border-white/30 hover:shadow-3xl transition-shadow duration-500"
             >
-              {error && <div className="bg-red-100 text-red-700 p-3 rounded-lg mb-4">{error}</div>}
+              {error && (
+                <div className="bg-red-100 text-red-700 p-3 rounded-lg mb-4">
+                  {error}
+                </div>
+              )}
 
               <div className="space-y-5">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Purity</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Purity
+                  </label>
                   <select
-  value={purity}
-  onChange={(e) => setPurity(e.target.value)}
-  className="w-full border-2 border-gray-200 rounded-xl p-3 focus:border-yellow-500 focus:ring-2 focus:ring-yellow-200 outline-none transition-all"
->
-  {rate?.rates
-    ? Object.keys(rate.rates).map((karat) => (
-        <option key={karat} value={karat}>
-          {karat}
-        </option>
-      ))
-    : (
-      <>
-        <option>24K</option>
-        <option>22K</option>
-      </>
-    )}
-</select>
+                    value={purity}
+                    onChange={(e) => setPurity(e.target.value)}
+                    className="w-full border-2 border-gray-200 rounded-xl p-3 focus:border-yellow-500 focus:ring-2 focus:ring-yellow-200 outline-none transition-all"
+                  >
+                    {rate?.rates ? (
+                      Object.keys(rate.rates).map((karat) => (
+                        <option key={karat} value={karat}>
+                          {karat}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option>24K</option>
+                        <option>22K</option>
+                      </>
+                    )}
+                  </select>
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Weight (grams)</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Weight (grams)
+                  </label>
                   <input
                     type="number"
                     value={weight}
@@ -615,12 +656,17 @@ const proceedWithSell = async (userId) => {
                     className="bg-gradient-to-r from-green-50 to-emerald-50 p-5 rounded-xl text-center border border-green-200"
                   >
                     <p className="text-sm text-gray-600">Estimated Total</p>
-                    <p className="text-4xl font-bold text-green-700">₹{estimated.toFixed(2)}</p>
+                    <p className="text-4xl font-bold text-green-700">
+                      ₹{estimated.toFixed(2)}
+                    </p>
                   </motion.div>
                 )}
 
                 <motion.button
-                  whileHover={{ scale: 1.02, boxShadow: '0 0 25px rgba(251, 191, 36, 0.4)' }}
+                  whileHover={{
+                    scale: 1.02,
+                    boxShadow: '0 0 25px rgba(251, 191, 36, 0.4)',
+                  }}
                   whileTap={{ scale: 0.98 }}
                   onClick={handleSell}
                   disabled={loading || !estimated}
@@ -628,9 +674,24 @@ const proceedWithSell = async (userId) => {
                 >
                   {loading ? (
                     <span className="flex items-center justify-center gap-2">
-                      <svg className="animate-spin h-5 w-5 text-black" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                      <svg
+                        className="animate-spin h-5 w-5 text-black"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                          fill="none"
+                        />
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                        />
                       </svg>
                       Processing...
                     </span>
@@ -641,7 +702,13 @@ const proceedWithSell = async (userId) => {
 
                 {!user && (
                   <p className="text-center text-sm text-blue-600 mt-2">
-                    <a href="/login" className="underline hover:text-blue-800">Login</a> to sell your gold.
+                    <Link
+                      href="/login"
+                      className="underline hover:text-blue-800"
+                    >
+                      Login
+                    </Link>{' '}
+                    to sell your gold.
                   </p>
                 )}
               </div>
@@ -705,7 +772,9 @@ const proceedWithSell = async (userId) => {
                 <span className="text-2xl">⭐</span>
                 <div>
                   <p className="text-xs text-gray-600">Trusted by</p>
-                  <p className="text-sm font-bold text-black">10,000+ Customers</p>
+                  <p className="text-sm font-bold text-black">
+                    10,000+ Customers
+                  </p>
                 </div>
               </motion.div>
 
@@ -769,7 +838,8 @@ const proceedWithSell = async (userId) => {
               transition={{ delay: 0.2, duration: 0.6 }}
               className="text-gray-600 mt-4 text-lg max-w-2xl mx-auto"
             >
-              Gold Centro is a premier old gold purchasing company, dedicated to giving you the best value with complete transparency.
+              Gold Centro is a premier old gold purchasing company, dedicated to
+              giving you the best value with complete transparency.
             </motion.p>
           </motion.div>
 
@@ -807,14 +877,21 @@ const proceedWithSell = async (userId) => {
               <motion.div
                 className="text-5xl text-yellow-600 mb-4 inline-block"
                 animate={{ y: [0, -8, 0] }}
-                transition={{ repeat: Infinity, duration: 2.5, ease: 'easeInOut' }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 2.5,
+                  ease: 'easeInOut',
+                }}
                 whileHover={{ scale: 1.2, rotate: 5 }}
               >
                 <FaCoins />
               </motion.div>
-              <h3 className="text-2xl font-bold text-black mb-2">Old Gold Purchasing</h3>
+              <h3 className="text-2xl font-bold text-black mb-2">
+                Old Gold Purchasing
+              </h3>
               <p className="text-gray-700">
-                We specialise in buying all forms of old gold – jewellery, coins, bars, and scrap. No item is too small or too large.
+                We specialise in buying all forms of old gold – jewellery, coins,
+                bars, and scrap. No item is too small or too large.
               </p>
               <motion.div
                 className="mt-4 h-0.5 w-0 bg-yellow-500 group-hover:w-full transition-all duration-500"
@@ -845,14 +922,23 @@ const proceedWithSell = async (userId) => {
               <motion.div
                 className="text-5xl text-green-600 mb-4 inline-block"
                 animate={{ y: [0, -8, 0] }}
-                transition={{ repeat: Infinity, duration: 2.8, ease: 'easeInOut', delay: 0.4 }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 2.8,
+                  ease: 'easeInOut',
+                  delay: 0.4,
+                }}
                 whileHover={{ scale: 1.2, rotate: -5 }}
               >
                 <FaHandHoldingUsd />
               </motion.div>
-              <h3 className="text-2xl font-bold text-black mb-2">Best Value Guaranteed</h3>
+              <h3 className="text-2xl font-bold text-black mb-2">
+                Best Value Guaranteed
+              </h3>
               <p className="text-gray-700">
-                We offer the highest market rates with real‑time pricing. Our advanced purity testing ensures you get exactly what your gold is worth.
+                We offer the highest market rates with real‑time pricing. Our
+                advanced purity testing ensures you get exactly what your gold
+                is worth.
               </p>
               <motion.div
                 className="mt-4 h-0.5 w-0 bg-yellow-500 group-hover:w-full transition-all duration-500"
@@ -883,14 +969,23 @@ const proceedWithSell = async (userId) => {
               <motion.div
                 className="text-5xl text-blue-600 mb-4 inline-block"
                 animate={{ y: [0, -8, 0] }}
-                transition={{ repeat: Infinity, duration: 2.6, ease: 'easeInOut', delay: 0.8 }}
+                transition={{
+                  repeat: Infinity,
+                  duration: 2.6,
+                  ease: 'easeInOut',
+                  delay: 0.8,
+                }}
                 whileHover={{ scale: 1.2, rotate: 5 }}
               >
                 <FaSearch />
               </motion.div>
-              <h3 className="text-2xl font-bold text-black mb-2">100% Transparent</h3>
+              <h3 className="text-2xl font-bold text-black mb-2">
+                100% Transparent
+              </h3>
               <p className="text-gray-700">
-                From weighing to purity checks to final payment, every step is open and explained. No hidden charges, no fine print – just trust.
+                From weighing to purity checks to final payment, every step is
+                open and explained. No hidden charges, no fine print – just
+                trust.
               </p>
               <motion.div
                 className="mt-4 h-0.5 w-0 bg-yellow-500 group-hover:w-full transition-all duration-500"
@@ -921,9 +1016,13 @@ const proceedWithSell = async (userId) => {
                 <FaHandshake />
               </span>
               <div>
-                <h4 className="text-xl font-bold text-black">Customer First – Always</h4>
+                <h4 className="text-xl font-bold text-black">
+                  Customer First – Always
+                </h4>
                 <p className="text-gray-700 max-w-2xl mx-auto">
-                  Our experienced team guides you through the entire process, ensuring you feel confident and satisfied with every transaction.
+                  Our experienced team guides you through the entire process,
+                  ensuring you feel confident and satisfied with every
+                  transaction.
                 </p>
               </div>
             </motion.div>
@@ -959,7 +1058,11 @@ const proceedWithSell = async (userId) => {
                 initial={{ opacity: 0, y: 50 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: '-50px' }}
-                transition={{ delay: index * 0.08, duration: 0.5, ease: 'easeOut' }}
+                transition={{
+                  delay: index * 0.08,
+                  duration: 0.5,
+                  ease: 'easeOut',
+                }}
                 whileHover={{
                   y: -12,
                   scale: 1.02,
@@ -977,7 +1080,9 @@ const proceedWithSell = async (userId) => {
                   <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent" />
                 </div>
                 <div className="p-6">
-                  <h3 className="text-xl font-bold text-black mb-2">{card.title}</h3>
+                  <h3 className="text-xl font-bold text-black mb-2">
+                    {card.title}
+                  </h3>
                   <p className="text-gray-600 text-sm">{card.desc}</p>
                 </div>
               </motion.div>
@@ -995,13 +1100,17 @@ const proceedWithSell = async (userId) => {
           className="max-w-6xl mx-auto text-center"
         >
           <div className="flex flex-col md:flex-row justify-center items-center gap-4 text-sm">
-            <span>© {new Date().getFullYear()} Gold Centro. All rights reserved.</span>
+            <span>
+              © {new Date().getFullYear()} Gold Centro. All rights reserved.
+            </span>
             <span className="hidden md:inline">|</span>
             <span>📞 +91 98765 43210</span>
             <span className="hidden md:inline">|</span>
             <span>✉️ info@goldcentro.com</span>
           </div>
-          <p className="text-gray-400 text-xs mt-4">Transparent • Secure • Best Prices</p>
+          <p className="text-gray-400 text-xs mt-4">
+            Transparent • Secure • Best Prices
+          </p>
         </motion.div>
       </footer>
 
@@ -1028,12 +1137,18 @@ const proceedWithSell = async (userId) => {
             >
               <XMarkIcon className="w-6 h-6" />
             </button>
-            <h2 className="text-2xl font-bold text-black mb-2">Login to Sell</h2>
-            <p className="text-gray-500 text-sm mb-6">Enter your details to continue</p>
+            <h2 className="text-2xl font-bold text-black mb-2">
+              Login to Sell
+            </h2>
+            <p className="text-gray-500 text-sm mb-6">
+              Enter your details to continue
+            </p>
 
             <form onSubmit={handleLoginAndSell} className="space-y-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700">Full Name</label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Full Name
+                </label>
                 <input
                   type="text"
                   value={loginName}
@@ -1044,7 +1159,9 @@ const proceedWithSell = async (userId) => {
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700">Phone Number</label>
+                <label className="block text-sm font-medium text-gray-700">
+                  Phone Number
+                </label>
                 <input
                   type="tel"
                   value={loginPhone}
@@ -1077,7 +1194,9 @@ const proceedWithSell = async (userId) => {
           animation: spin 1s linear infinite;
         }
         @keyframes spin {
-          to { transform: rotate(360deg); }
+          to {
+            transform: rotate(360deg);
+          }
         }
       `}</style>
     </div>

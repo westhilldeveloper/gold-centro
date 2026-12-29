@@ -1,7 +1,8 @@
-// D:\gold-centro\app\components\ItemImageCarousel.jsx
+// app/components/ItemImageCarousel.jsx
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import Image from 'next/image';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -35,9 +36,10 @@ export default function ItemImageCarousel({
   const [index, setIndex] = useState(0);
   const total = images.length;
 
-  useEffect(() => {
-    if (index >= total) setIndex(0);
-  }, [total, index]);
+  // Derive a safe index instead of correcting state in an effect.
+  // If the images array shrinks and `index` is now out of range, we simply
+  // display the clamped index without mutating state.
+  const safeIndex = total > 0 && index < total ? index : 0;
 
   if (total === 0) {
     return (
@@ -53,7 +55,7 @@ export default function ItemImageCarousel({
     );
   }
 
-  const current = images[index];
+  const current = images[safeIndex];
   const hasMultiple = total > 1;
 
   const goPrev = (e) => {
@@ -76,12 +78,14 @@ export default function ItemImageCarousel({
           e.stopPropagation();
           onPreview(current);
         }}
-        className="w-full h-full block"
+        className="relative w-full h-full block"
       >
-        <img
+        <Image
           src={current}
           alt={alt || 'item'}
-          className="w-full h-full object-cover"
+          fill
+          sizes={`${size}px`}
+          className="object-cover"
           draggable={false}
         />
       </button>
@@ -105,7 +109,7 @@ export default function ItemImageCarousel({
             <ChevronRightIcon className="w-3 h-3" />
           </button>
           <span className="absolute bottom-0.5 right-0.5 text-[9px] bg-black/60 text-white px-1.5 py-0.5 rounded-full leading-none">
-            {index + 1}/{total}
+            {safeIndex + 1}/{total}
           </span>
         </>
       )}

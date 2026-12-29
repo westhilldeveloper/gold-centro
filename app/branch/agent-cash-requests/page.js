@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -30,7 +30,9 @@ export default function BranchAgentCashRequests() {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  // Reusable loader — used after approve/reject and by socket refreshes.
+  // Not called directly from the initial-load effect (see below).
+  const load = useCallback(async () => {
     if (!user?.branchId) return;
     try {
       const res = await fetch(
@@ -38,27 +40,61 @@ export default function BranchAgentCashRequests() {
       );
       const d = await res.json();
       if (d.success) setRequests(d.requests);
-    } catch (err) {
+    } catch {
       toast.error('Failed to load requests');
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    load();
   }, [user, filter]);
 
-  // Real-time
+  // Keep a ref to the latest `load` for socket listeners
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  // ---- Initial load + refetch on filter change ----
+  useEffect(() => {
+    if (!user?.branchId) return;
+    let cancelled = false;
+
+    const loadRequests = async () => {
+      try {
+        const res = await fetch(
+          `/api/branch/agent-cash-requests?branchId=${user.branchId}&status=${filter}`
+        );
+        const d = await res.json();
+        if (!cancelled && d.success) setRequests(d.requests);
+      } catch {
+        if (!cancelled) toast.error('Failed to load requests');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadRequests();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, filter]);
+
+  // ---- Real-time listener ----
   useEffect(() => {
     if (!user?.branchId) return;
     const socket = getSocket();
     socket.emit('join-room', `branch_${user.branchId}`);
-    socket.on('new-agent-cash-request', () => {
+
+    const onNewRequest = () => {
       toast.success('New agent cash request!');
-      load();
-    });
-    return () => socket.off('new-agent-cash-request');
+      loadRef.current();
+    };
+
+    socket.on('new-agent-cash-request', onNewRequest);
+
+    return () => {
+      socket.off('new-agent-cash-request', onNewRequest);
+    };
   }, [user]);
 
   const openReview = (req, act) => {
@@ -185,7 +221,9 @@ export default function BranchAgentCashRequests() {
                       {r.purpose}
                     </p>
                     {r.description && (
-                      <p className="text-xs text-gray-500 mt-1">{r.description}</p>
+                      <p className="text-xs text-gray-500 mt-1">
+                        {r.description}
+                      </p>
                     )}
                     <div className="flex items-center gap-1 text-xs text-gray-500 mt-2">
                       <UserGroupIcon className="w-3.5 h-3.5" />
@@ -275,8 +313,9 @@ export default function BranchAgentCashRequests() {
 
               {action === 'approve' && (
                 <div className="bg-green-50 border border-green-200 rounded-xl p-3 mb-4 text-xs text-green-800">
-                  ✅ This will <strong>credit ₹{selected.amount.toFixed(2)}</strong>{' '}
-                  to {selected.agent?.name}'s cash account immediately.
+                  ✅ This will{' '}
+                  <strong>credit ₹{selected.amount.toFixed(2)}</strong> to{' '}
+                  {selected.agent?.name}&apos;s cash account immediately.
                 </div>
               )}
 
@@ -288,7 +327,9 @@ export default function BranchAgentCashRequests() {
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder={
-                    action === 'approve' ? 'e.g. Approved' : 'Reason for rejection'
+                    action === 'approve'
+                      ? 'e.g. Approved'
+                      : 'Reason for rejection'
                   }
                   rows={3}
                   className="w-full border-2 border-gray-200 rounded-xl px-4 py-2.5 focus:border-yellow-500 outline-none resize-none"
