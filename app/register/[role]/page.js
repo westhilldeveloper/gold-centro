@@ -39,18 +39,57 @@ export default function RegisterPage() {
   const startRegistration = async (e) => {
     e.preventDefault();
     setError(''); setLoading(true);
-    try {
-      const res = await fetch('/api/auth/register/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, name, role }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not start registration');
-      setStep('OTP');
-      toast.success(data.dummyCode ? `DEV OTP: ${data.dummyCode}` : 'OTP sent to your mobile');
-    } catch (err) { setError(err.message); }
-    finally { setLoading(false); }
-  };
+    // try {
+    //   const res = await fetch('/api/auth/register/start', {
+    //     method: 'POST', headers: { 'Content-Type': 'application/json' },
+    //     body: JSON.stringify({ phone, name, role }),
+    //   });
+    //   const data = await res.json();
+    //   if (!res.ok) throw new Error(data.error || 'Could not start registration');
+    //   setStep('OTP');
+    //   toast.success(data.dummyCode ? `DEV OTP: ${data.dummyCode}` : 'OTP sent to your mobile');
+    // } catch (err) { setError(err.message); }
+    // finally { setLoading(false); }
+  // };
+  const res = await fetch('/api/auth/register/start', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ phone, name, role }),
+});
+
+const startRegistration = async (e) => {
+  e.preventDefault();
+  setError('');
+  setLoading(true);
+
+  try {
+    const res = await fetch('/api/auth/register/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, name, role }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      throw new Error(data.error || `Registration failed (${res.status})`);
+    }
+
+    setStep('OTP');
+
+    toast.success(
+      data.dummyCode
+        ? `DEV OTP: ${data.dummyCode}`
+        : 'OTP sent to your mobile'
+    );
+  } catch (error) {
+    console.error('Registration error:', error);
+    setError(error.message || 'Could not start registration');
+  } finally {
+    setLoading(false);
+  }
+};
+  }
 
   const verifyOtp = async (code) => {
     setError(''); setLoading(true);
